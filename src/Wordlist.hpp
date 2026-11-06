@@ -2,6 +2,7 @@
 #define Wordlist_hpp
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <ostream>
 #include <span>
@@ -24,6 +25,19 @@ struct Options
     bool IncludeComments = false;
 };
 
+enum class Stage { Mapping, Reading, Reducing, Writing };
+
+struct ProgressInfo
+{
+    Stage Phase;
+    size_t Completed;
+    size_t Total;
+};
+
+// Called only on the Process calling thread. Mapping counts files, Reading counts
+// chunks, Reducing counts partitions, and Writing counts output words.
+using Progress = std::function<void(const ProgressInfo&)>;
+
 std::optional<Operation> ParseOperation(std::string_view Name);
 
 // In-memory processing of regular files. Inputs must not change during the call.
@@ -31,7 +45,8 @@ std::optional<Operation> ParseOperation(std::string_view Name);
 // TODO(ICU): Unicode decoding, case mapping/titlecasing, and transliteration.
 // On failure, Error describes the problem. Output may be partial on write errors.
 [[nodiscard]] bool Process(std::span<const std::filesystem::path> Files,
-    const Options& Settings, std::ostream& Output, std::string& Error);
+    const Options& Settings, std::ostream& Output, std::string& Error,
+    const Progress& Report = {});
 
 }
 

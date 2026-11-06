@@ -6,9 +6,11 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -285,6 +287,80 @@ TEST_F(WordlistTest, FailedOutputStreamIsReported)
     std::string Error;
     EXPECT_FALSE(Wordlist::Process(Files, {}, Output, Error));
     EXPECT_FALSE(Error.empty());
+}
+
+TEST_F(WordlistTest, ProgressRunsOnCallerAndCompletesEveryPhase)
+{
+    std::string Input;
+    for (size_t i = 0; i < 30000; ++i) Input += "word" + std::to_string(i) + "\n";
+    Add(Input);
+    const std::string Expected = Run(Wordlist::Operation::Union, 1);
+    const auto Caller = std::this_thread::get_id();
+    std::vector<Wordlist::ProgressInfo> Reports;
+    std::mutex ReportMutex;
+    const Wordlist::Progress Report = [&](const Wordlist::ProgressInfo& Info)
+    {
+        EXPECT_EQ(std::this_thread::get_id(), Caller);
+        std::lock_guard Lock(ReportMutex);
+        Reports.push_back(Info);
+    };
+    std::ostringstream Output;
+    std::string Error;
+    ASSERT_TRUE(Wordlist::Process(Files, {Wordlist::Operation::Union, 4, false}, Output, Error, Report)) << Error;
+    EXPECT_EQ(Output.str(), Expected);
+    ASSERT_FALSE(Reports.empty());
+    EXPECT_EQ(Reports.front().Phase, Wordlist::Stage::Mapping);
+    EXPECT_EQ(Reports.front().Completed, 0u);
+    Wordlist::ProgressInfo Previous = Reports.front();
+    size_t Transitions = 0;
+    bool IntermediateWriting = false;
+    for (const auto& Info : Reports)
+    {
+        EXPECT_LE(Info.Completed, Info.Total);
+        if (Info.Phase == Previous.Phase)
+        {
+            EXPECT_EQ(Info.Total, Previous.Total);
+            EXPECT_GE(Info.Completed, Previous.Completed);
+        }
+        else
+        {
+            EXPECT_EQ(Previous.Completed, Previous.Total);
+            EXPECT_EQ(static_cast<int>(Info.Phase), static_cast<int>(Previous.Phase) + 1);
+            EXPECT_EQ(Info.Completed, 0u);
+            ++Transitions;
+        }
+        if (Info.Phase == Wordlist::Stage::Writing && Info.Completed > 0 && Info.Completed < Info.Total)
+            IntermediateWriting = true;
+        Previous = Info;
+    }
+    EXPECT_EQ(Transitions, 3u);
+    EXPECT_TRUE(IntermediateWriting);
+    EXPECT_EQ(Reports.back().Phase, Wordlist::Stage::Writing);
+    EXPECT_EQ(Reports.back().Completed, 30000u);
+    EXPECT_EQ(Reports.back().Total, 30000u);
+}
+
+TEST_F(WordlistTest, EmptyInputReportsZeroWritingAndErrorsDoNotReportSuccess)
+{
+    Add("");
+    std::vector<Wordlist::ProgressInfo> Reports;
+    const Wordlist::Progress Report = [&](const auto& Info) { Reports.push_back(Info); };
+    std::ostringstream Output;
+    std::string Error;
+    ASSERT_TRUE(Wordlist::Process(Files, {}, Output, Error, Report));
+    ASSERT_FALSE(Reports.empty());
+    EXPECT_EQ(Reports.back().Phase, Wordlist::Stage::Writing);
+    EXPECT_EQ(Reports.back().Completed, 0u);
+    EXPECT_EQ(Reports.back().Total, 0u);
+    Reports.clear();
+    Files.clear();
+    Add("a\n");
+    Output.setstate(std::ios::badbit);
+    EXPECT_FALSE(Wordlist::Process(Files, {}, Output, Error, Report));
+    ASSERT_FALSE(Reports.empty());
+    EXPECT_EQ(Reports.back().Phase, Wordlist::Stage::Writing);
+    EXPECT_EQ(Reports.back().Completed, 0u);
+    EXPECT_EQ(Reports.back().Total, 1u);
 }
 
 TEST_F(WordlistTest, NamedPipesAreRejectedWithoutWaitingForAWriter)

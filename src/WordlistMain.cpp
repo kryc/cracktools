@@ -2,6 +2,7 @@
 // Wordlist
 //
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -31,7 +32,7 @@ Operations: union, difference, intersection, symmetric-difference,
             lower, upper, title, clean
 
 Options:
-    --output, -o <file>    Write results to a file (default: stdout).
+    --output, -o <file>    Write to a file, with updating status on stderr.
     --threads, -t <count>  Worker count (default: hardware concurrency).
     --include-comments    Keep lines starting with '#'.
     --encoding <name>     ascii, utf8, or utf-8 (byte-preserving ASCII processing).
@@ -49,6 +50,41 @@ Printable UTF-8 is retained; colons, trailing whitespace and hex-looking words
 are escaped. Empty words are written as blank lines.
 All records and sorted results must fit in RAM. Do not modify input files.
 )";
+
+class StatusLine
+{
+public:
+    explicit StatusLine(bool Enabled) : m_Enabled(Enabled) {}
+    ~StatusLine() { End(); }
+
+    void Update(const std::string_view Message, bool Force = false)
+    {
+        if (!m_Enabled) return;
+        const auto Now = std::chrono::steady_clock::now();
+        if (!Force && Now - m_LastUpdate < std::chrono::milliseconds(200)) return;
+        std::cerr << '\r' << Message;
+        if (Message.size() < m_Width) std::cerr << std::string(m_Width - Message.size(), ' ');
+        std::cerr << std::flush;
+        m_Width = Message.size();
+        m_LastUpdate = Now;
+        m_Active = true;
+    }
+
+    void End()
+    {
+        if (m_Active)
+        {
+            std::cerr << std::endl;
+            m_Active = false;
+        }
+    }
+
+private:
+    bool m_Enabled;
+    bool m_Active = false;
+    size_t m_Width = 0;
+    std::chrono::steady_clock::time_point m_LastUpdate;
+};
 }
 
 int
@@ -203,20 +239,58 @@ main(
             << " worker count." << std::endl;
     }
 
+    StatusLine Status(!OutputFile.empty());
+    size_t Written = 0;
+    std::optional<Wordlist::Stage> LastStage;
+    Wordlist::Progress Progress;
+    if (!OutputFile.empty())
+    {
+        Progress = [&](const Wordlist::ProgressInfo& Info)
+        {
+            const bool Force = !LastStage || *LastStage != Info.Phase || Info.Completed == Info.Total;
+            LastStage = Info.Phase;
+            std::string_view Label;
+            std::string_view Units;
+            switch (Info.Phase)
+            {
+                case Wordlist::Stage::Mapping: Label = "Mapping input"; Units = "files"; break;
+                case Wordlist::Stage::Reading: Label = "Reading input"; Units = "chunks"; break;
+                case Wordlist::Stage::Reducing: Label = "Reducing/sorting"; Units = "partitions"; break;
+                case Wordlist::Stage::Writing:
+                    Label = "Writing";
+                    Units = "words";
+                    Written = Info.Completed;
+                    break;
+            }
+            const size_t Percent = Info.Total == 0 ? 100 : static_cast<size_t>(
+                static_cast<long double>(Info.Completed) * 100 / Info.Total);
+            Status.Update(std::string(Label) + ": " + std::to_string(Info.Completed) + "/"
+                + std::to_string(Info.Total) + " " + std::string(Units) + " ("
+                + std::to_string(Percent) + "%)", Force);
+        };
+    }
+
     std::string Error;
-    const bool Success = Wordlist::Process(Files, Settings, *Output, Error);
+    const bool Success = Wordlist::Process(Files, Settings, *Output, Error, Progress);
     if (OutputStream.is_open()) OutputStream.close();
     if (!Success)
     {
+        Status.End();
         std::cerr << Error << std::endl;
         return 1;
     }
     if (!Output->good())
     {
+        Status.End();
         std::cerr << "Unable to close wordlist output: " << OutputFile << std::endl;
         return 1;
     }
-    if (Verbose)
+    if (!OutputFile.empty())
+    {
+        Status.Update("Done: " + std::to_string(Written) + " words written.", true);
+        Status.End();
+    }
+    else if (Verbose)
     {
         std::cerr << "Done." << std::endl;
     }

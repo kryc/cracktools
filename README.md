@@ -167,6 +167,9 @@ tool. It supports `union`, `difference`, `intersection`, `symmetric-difference`,
 input files; output goes to stdout by default. Use `--output <file>` (or `-o`)
 to write directly to a file. Existing output files are replaced; paths referring
 to any input, including hard links and symlinks, are rejected before opening output.
+File output displays a throttled, updating status line on stderr with mapping,
+reading, reduction/sorting, and writing progress, followed by the final word count.
+The updating status is disabled for stdout output; `--verbose` remains independent.
 Write and close failures return a nonzero exit status. Use `--threads` (or `-t`)
 to set a positive worker count; the default uses hardware concurrency.
 

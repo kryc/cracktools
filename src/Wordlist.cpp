@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -40,9 +42,14 @@ struct Partition
 };
 
 template <typename Function>
-bool Parallel(dispatch::DispatchPool& Pool, const size_t Count, const size_t Threads, const Function& Work)
+bool Parallel(dispatch::DispatchPool& Pool, const size_t Count, const size_t Threads, const Function& Work,
+    const std::function<void(size_t)>& Report = {})
 {
     std::atomic<size_t> Next = 0;
+    std::mutex ProgressMutex;
+    std::condition_variable ProgressChanged;
+    size_t Completed = 0;
+    if (Report) Report(0);
     const auto Worker = [&]
     {
         for (;;)
@@ -50,6 +57,14 @@ bool Parallel(dispatch::DispatchPool& Pool, const size_t Count, const size_t Thr
             const size_t Index = Next.fetch_add(1, std::memory_order_relaxed);
             if (Index >= Count) break;
             Work(Index);
+            if (Report)
+            {
+                {
+                    std::lock_guard Lock(ProgressMutex);
+                    ++Completed;
+                }
+                ProgressChanged.notify_one();
+            }
         }
     };
     const size_t WorkerCount = std::min(Count, Threads);
@@ -61,6 +76,27 @@ bool Parallel(dispatch::DispatchPool& Pool, const size_t Count, const size_t Thr
             Pool.Stop();
             Pool.Wait();
             return false;
+        }
+    }
+    if (Report && Count != 0)
+    {
+        std::unique_lock Lock(ProgressMutex);
+        size_t LastReported = 0;
+        while (Completed < Count)
+        {
+            // Keep terminal callbacks off workers and outside the progress lock.
+            ProgressChanged.wait_for(Lock, std::chrono::milliseconds(200), [&] { return Completed == Count; });
+            const size_t Snapshot = Completed;
+            Lock.unlock();
+            Report(Snapshot);
+            LastReported = Snapshot;
+            Lock.lock();
+        }
+        // Tasks may have finished before the caller entered this loop.
+        if (LastReported != Count)
+        {
+            Lock.unlock();
+            Report(Count);
         }
     }
     // Fence all captures before Next and the caller's Work temporary are destroyed.
@@ -195,7 +231,7 @@ void Reduce(Partition& Bucket, const Operation Action, const size_t FileCount)
 }
 
 bool Write(std::span<const std::unique_ptr<Partition>> Partitions,
-    std::ostream& Output, std::string& Error)
+    std::ostream& Output, std::string& Error, const Progress& Report)
 {
     struct Cursor { size_t Partition; size_t Index; };
     const auto Later = [&](const Cursor& Left, const Cursor& Right)
@@ -204,8 +240,14 @@ bool Write(std::span<const std::unique_ptr<Partition>> Partitions,
             > Partitions[Right.Partition]->Output[Right.Index];
     };
     std::priority_queue<Cursor, std::vector<Cursor>, decltype(Later)> Heap(Later);
+    size_t Total = 0;
     for (size_t i = 0; i < Partitions.size(); ++i)
+    {
+        Total += Partitions[i]->Output.size();
         if (!Partitions[i]->Output.empty()) Heap.push({i, 0});
+    }
+    size_t Written = 0;
+    if (Report) Report({Stage::Writing, 0, Total});
     std::string Buffer;
     const auto Flush = [&]
     {
@@ -220,12 +262,15 @@ bool Write(std::span<const std::unique_ptr<Partition>> Partitions,
         const auto& Words = Partitions[Position.Partition]->Output;
         Buffer += Words[Position.Index];
         Buffer.push_back('\n');
+        ++Written;
         if (++Position.Index < Words.size()) Heap.push(Position);
         if (Buffer.size() >= 65536 && !Flush())
         {
             Error = "Unable to write wordlist output.";
             return false;
         }
+        if (Report && Written % 16384 == 0 && Written < Total)
+            Report({Stage::Writing, Written, Total});
     }
     if (!Flush())
     {
@@ -238,6 +283,7 @@ bool Write(std::span<const std::unique_ptr<Partition>> Partitions,
         Error = "Unable to flush wordlist output.";
         return false;
     }
+    if (Report) Report({Stage::Writing, Written, Total});
     return true;
 }
 
@@ -257,7 +303,7 @@ std::optional<Operation> ParseOperation(const std::string_view Name)
 }
 
 bool Process(const std::span<const std::filesystem::path> Files,
-    const Options& Settings, std::ostream& Output, std::string& Error)
+    const Options& Settings, std::ostream& Output, std::string& Error, const Progress& Report)
 {
     Error.clear();
     if (Files.empty())
@@ -269,6 +315,7 @@ bool Process(const std::span<const std::filesystem::path> Files,
         ? std::max(1u, std::thread::hardware_concurrency()) : Settings.Threads;
     std::vector<std::unique_ptr<MmapLineReader>> Mappings;
     std::vector<Task> Tasks;
+    if (Report) Report({Stage::Mapping, 0, Files.size()});
     for (size_t File = 0; File < Files.size(); ++File)
     {
         auto Mapping = std::make_unique<MmapLineReader>();
@@ -298,6 +345,7 @@ bool Process(const std::span<const std::filesystem::path> Files,
             Start = End;
         }
         Mappings.push_back(std::move(Mapping));
+        if (Report) Report({Stage::Mapping, File + 1, Files.size()});
     }
     const size_t PartitionCount = std::min(size_t{256}, std::min(Threads, size_t{64}) * 4);
     std::vector<std::unique_ptr<Partition>> Partitions;
@@ -306,8 +354,15 @@ bool Process(const std::span<const std::filesystem::path> Files,
     // across reading and reduction. Do not spawn more workers than either phase can use.
     const size_t WorkerCount = std::min(Threads, std::max(Tasks.size(), Partitions.size()));
     dispatch::DispatchPool Pool("wordlist", WorkerCount);
+    std::function<void(size_t)> ReadingProgress;
+    std::function<void(size_t)> ReducingProgress;
+    if (Report)
+    {
+        ReadingProgress = [&](size_t Completed) { Report({Stage::Reading, Completed, Tasks.size()}); };
+        ReducingProgress = [&](size_t Completed) { Report({Stage::Reducing, Completed, Partitions.size()}); };
+    }
     if (!Parallel(Pool, Tasks.size(), WorkerCount,
-        [&](size_t Index) { ReadTask(Tasks[Index], Settings, Partitions); }))
+        [&](size_t Index) { ReadTask(Tasks[Index], Settings, Partitions); }, ReadingProgress))
     {
         Error = "Unable to dispatch wordlist input processing.";
         return false;
@@ -315,7 +370,7 @@ bool Process(const std::span<const std::filesystem::path> Files,
     // Views are no longer needed: all records own their decoded/transformed bytes.
     Mappings.clear();
     if (!Parallel(Pool, Partitions.size(), WorkerCount,
-        [&](size_t Index) { Reduce(*Partitions[Index], Settings.Action, Files.size()); }))
+        [&](size_t Index) { Reduce(*Partitions[Index], Settings.Action, Files.size()); }, ReducingProgress))
     {
         Error = "Unable to dispatch wordlist reduction.";
         return false;
@@ -326,7 +381,7 @@ bool Process(const std::span<const std::filesystem::path> Files,
         Error = "Unable to join wordlist workers.";
         return false;
     }
-    return Write(Partitions, Output, Error);
+    return Write(Partitions, Output, Error, Report);
 }
 
 }
