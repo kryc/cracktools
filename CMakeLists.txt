@@ -270,6 +270,7 @@ target_link_libraries(hashlistconvert gmp gmpxx)
 # WordListFilter
 set(WORDLISTFILTER_SOURCES
     src/WordListFilterMain.cpp
+    src/WordlistFilter.cpp
     src/Util.cpp
 )
 add_executable(wordlistfilter ${WORDLISTFILTER_SOURCES})
@@ -277,7 +278,7 @@ target_include_directories(wordlistfilter
                             PUBLIC
                                 ./src/
                         )
-target_link_libraries(wordlistfilter gmp gmpxx)
+target_link_libraries(wordlistfilter dispatchqueue gmp gmpxx)
 
 # WordlistLengthSplit
 set(WORDLISTLENGTHSPLIT_SOURCES

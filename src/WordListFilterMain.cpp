@@ -6,16 +6,21 @@
 //  Copyright © 2025 Kryc. All rights reserved.
 //
 
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <streambuf>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 
 #include "LineReader.hpp"
 #include "Util.hpp"
 #include "UnsafeBuffer.hpp"
+#include "WordlistFilter.hpp"
 
 #define ARGCHECK() \
     if (argc <= i + 1) \
@@ -24,22 +29,43 @@
         return 1; \
     }
 
-static inline const bool
-HexlifyContainsUpperCaseHex(
-    const std::string_view Line
-)
+namespace
 {
-    std::string_view hexpart = Line.substr(5, Line.size() - 6); // Skip the "$HEX[" prefix and "]" suffix
-    return std::any_of(
-        hexpart.begin(),
-        hexpart.end(),
-        [](const char c) {
-            return (c >= 'A' && c <= 'F');
-        }
-    );
+// Adapt the core's ostream interface to buffered stdio, allowing explicit
+// fflush/fclose error checks rather than relying on an ofstream destructor.
+class FilterOutputBuffer : public std::streambuf
+{
+public:
+    explicit FilterOutputBuffer(FILE* File) : m_File(File) {}
+
+protected:
+    std::streamsize xsputn(const char* Data, std::streamsize Size) override
+    {
+        if (Size <= 0) return 0;
+        // streambuf's xsputn contract supplies exactly Size readable bytes.
+    #pragma clang unsafe_buffer_usage begin
+        const size_t Written = std::fwrite(Data, 1, static_cast<size_t>(Size), m_File);
+    #pragma clang unsafe_buffer_usage end
+        return static_cast<std::streamsize>(Written);
+    }
+
+    int_type overflow(int_type Character) override
+    {
+        if (traits_type::eq_int_type(Character, traits_type::eof()))
+            return traits_type::not_eof(Character);
+        const char Byte = traits_type::to_char_type(Character);
+        return std::fputc(static_cast<unsigned char>(Byte), m_File) != EOF
+            ? Character : traits_type::eof();
+    }
+
+    int sync() override { return std::fflush(m_File) == 0 ? 0 : -1; }
+
+private:
+    FILE* m_File;
+};
 }
 
-void
+int
 WordlistFilter(
     const std::string_view InputFile,
     const std::string_view OutputFile,
@@ -51,197 +77,179 @@ WordlistFilter(
     const bool StripHashes = false,
     const bool Unique = false,
     const bool NoHexlify = false,
-    const bool Strip = false
+    const bool Strip = false,
+    const size_t Threads = 0
 )
 {
-    // Check if the input file exists, if not read from stdin
-    std::istream* input = &std::cin;
-    std::ifstream infile;
+    if (Min > Max)
+    {
+        std::cerr << "Minimum length must not exceed maximum length." << std::endl;
+        return 1;
+    }
+
+    const std::filesystem::path InputPath{InputFile};
+    const std::filesystem::path OutputPath{OutputFile};
+    std::error_code PathError;
+    bool MappedInput = false;
     if (!InputFile.empty())
     {
-        infile.open(InputFile.data(), std::ios::in | std::ios::binary);
+        const auto InputStatus = std::filesystem::status(InputPath, PathError);
+        if (PathError || !std::filesystem::exists(InputStatus))
+        {
+            std::cerr << "Unable to access input file: " << InputFile;
+            if (PathError) std::cerr << ": " << PathError.message();
+            std::cerr << std::endl;
+            return 1;
+        }
+        MappedInput = std::filesystem::is_regular_file(InputStatus);
+    }
+
+    // Check identity before any output is opened/truncated. equivalent follows
+    // symlinks and detects hard links as well as identical path spellings.
+    if (!InputFile.empty() && !OutputFile.empty())
+    {
+        const bool OutputExists = std::filesystem::exists(OutputPath, PathError);
+        bool SameFile = false;
+        if (!PathError && OutputExists)
+            SameFile = std::filesystem::equivalent(InputPath, OutputPath, PathError);
+        if (PathError)
+        {
+            std::cerr << "Unable to check output file: " << PathError.message() << std::endl;
+            return 1;
+        }
+        if (SameFile)
+        {
+            std::cerr << "Input and output must be different files." << std::endl;
+            return 1;
+        }
+    }
+
+    std::istream* input = &std::cin;
+    std::ifstream infile;
+    MmapLineReader mapping;
+    if (MappedInput)
+    {
+        if (!mapping.SetInputFile(InputFile) || !mapping.Open())
+        {
+            std::cerr << "Error mapping input file: " << InputFile << std::endl;
+            return 1;
+        }
+    }
+    else if (!InputFile.empty())
+    {
+        infile.open(InputPath, std::ios::in | std::ios::binary);
         if (!infile.is_open())
         {
             std::cerr << "Error opening input file: " << InputFile << std::endl;
-            return;
+            return 1;
         }
         input = &infile;
     }
 
-    // Open the output file if specified, otherwise write to stdout
-    std::ostream* output = &std::cout;
-    std::ofstream outfile;
+    // Also protect regular stdin redirected onto the named output file.
     if (!OutputFile.empty())
     {
-        outfile.open(OutputFile.data(), std::ios::out | std::ios::binary);
-        if (!outfile.is_open())
+        struct stat InputInfo {}, OutputInfo {};
+        if (InputFile.empty() && fstat(fileno(stdin), &InputInfo) == 0
+            && stat(OutputPath.c_str(), &OutputInfo) == 0
+            && InputInfo.st_dev == OutputInfo.st_dev && InputInfo.st_ino == OutputInfo.st_ino)
+        {
+            std::cerr << "Input and output must be different files." << std::endl;
+            return 1;
+        }
+    }
+
+    FILE* output = stdout;
+    if (!OutputFile.empty())
+    {
+        output = std::fopen(OutputPath.c_str(), "wb");
+        if (!output)
         {
             std::cerr << "Error opening output file: " << OutputFile << std::endl;
-            return;
+            return 1;
         }
-        output = &outfile;
     }
-
-    // Get the number of lines in the input file
-    size_t totalLines = 0;
-    if (!InputFile.empty() && std::filesystem::exists(InputFile))
+    // No per-word flushing, including when stdout is a terminal. The core also
+    // gathers ordered output into blocks before writing to this stream.
+    if (std::setvbuf(output, nullptr, _IOFBF, 65536) != 0)
     {
-        std::cerr << "Counting input lines..." << std::flush;
-        LineCounter<> lineCounter(InputFile);
-        totalLines = lineCounter.CountLines();
+        const bool CloseFailed = !OutputFile.empty() && std::fclose(output) != 0;
+        std::cerr << "Unable to buffer filter output." << std::endl;
+        if (CloseFailed) std::cerr << "Unable to close filter output." << std::endl;
+        return 1;
     }
+    FilterOutputBuffer buffer(output);
+    std::ostream outstream(&buffer);
 
-    LineReader<> reader(input);
-    std::string_view line;
-    std::string temp;
-    std::string last_line;
-    size_t stripped = 0;
-    size_t count = 0;
-    size_t small = 0;
-    size_t large = 0;
-    size_t nonprintable = 0;
-    size_t email = 0;
-    size_t hash = 0;
-    size_t lowered = 0;
-    size_t uniq = 0;
-    while (reader.ReadLine(line))
+    WordListFilter::Options settings;
+    settings.Min = Min;
+    settings.Max = Max;
+    settings.Threads = Threads;
+    settings.PrintableOnly = PrintableOnly;
+    settings.ASCIIOnly = ASCIIOnly;
+    settings.StripEmails = StripEmails;
+    settings.StripHashes = StripHashes;
+    settings.Unique = Unique;
+    settings.NoHexlify = NoHexlify;
+    settings.Strip = Strip;
+    WordListFilter::Statistics stats;
+    std::string error;
+
+    size_t processedBytes = 0;
+    auto lastUpdate = std::chrono::steady_clock::time_point{};
+    const auto ShowStatus = [&](const WordListFilter::Statistics& Stats,
+                                size_t ProcessedBytes, size_t TotalBytes)
     {
-        count++;
-        bool is_hexlified = Util::IsHexlified(line);
-
-        // Strip leading and trailing whitespace if needed
-        if (Strip) {
-            if (is_hexlified)
-            {
-                std::string_view hexpart = line.substr(5, line.size() - 6);
-                const auto is_whitespace = [](const std::string_view byte) {
-                    return byte == "20" || byte == "09" || byte == "0a" ||
-                           byte == "0A" || byte == "0d" || byte == "0D";
-                };
-                while (!hexpart.empty() && is_whitespace(hexpart.substr(0, 2))) {
-                    hexpart.remove_prefix(2);
-                }
-                if (hexpart.empty()) {
-                    stripped++;
-                    continue;
-                }
-                while (is_whitespace(hexpart.substr(hexpart.size() - 2))) {
-                    hexpart.remove_suffix(2);
-                }
-                if (hexpart.size() != line.size() - 6) {
-                    temp = "$HEX[" + std::string(hexpart) + "]";
-                    line = std::string_view(temp);
-                    stripped++;
-                }
-            }
-            else
-            {
-                // Check if the line is all whitespace
-                const size_t first = line.find_first_not_of(" \t\r\n");
-                if (first == std::string_view::npos) {
-                    if (!line.empty()) {
-                        stripped++;
-                    }
-                    continue;
-                }
-                const size_t length = line.find_last_not_of(" \t\r\n") - first + 1;
-                if (length != line.size()) {
-                    stripped++;
-                }
-                line = line.substr(first, length);
-            }
+        std::cerr << "\r#: " << Stats.Count;
+        if (MappedInput)
+        {
+            const size_t Percent = TotalBytes == 0 ? 100 : static_cast<size_t>(
+                static_cast<long double>(ProcessedBytes) * 100 / TotalBytes);
+            std::cerr << " Bytes: " << ProcessedBytes << "/" << TotalBytes << "(" << Percent << "%)";
         }
-
-        const size_t line_size = is_hexlified? (line.size() - 6) / 2 : line.size();
-        
-        if (line_size < Min) {
-            small++;
-            continue;
-        }
-        else if(line_size > Max) {
-            large++;
-            continue;
-        }
-        // PrintableASCII is a subset of PrintableUTF8 so check that first
-        // and we can skip the second check if ASCIIOnly is set.
-        if (ASCIIOnly && !Util::IsPrintableASCIIHexlified(line)) {
-            nonprintable++;
-            continue;
-        }
-        else if (PrintableOnly && !Util::IsPrintableUTF8Hexlified(line)) {
-            nonprintable++;
-            continue;
-        }
-
-        if (StripEmails && Util::IsLikelyValidEmail(
-                is_hexlified ?
-                Util::UnHexlify(line) :
-                line
-            )) {
-            email++;
-            continue;
-        }
-
-        // Don't unhexlify here as neither hash format would be hexlified
-        if (StripHashes && Util::IsLikelyValidHash(line)) {
-            hash++;
-            continue;
-        }
-
-        // Check if a hexlified line actually _needs_ to be hexlified
-        if (is_hexlified && !Util::NeedsHexlify(Util::UnHexlify(line))) {
-            temp = Util::UnHexlify(line);
-            line = std::string_view(temp);
-            is_hexlified = false;
-        }
-
-        // Check if we need to normalize the hexlified line
-        if (is_hexlified && !NoHexlify && HexlifyContainsUpperCaseHex(line)) {
-            temp = "$HEX[" + Util::ToLower(line.substr(5, line.size() - 6)) + "]";
-            line = std::string_view(temp);
-            lowered++;
-        }
-        
-        // Handle uniqueness
-        if (Unique) {
-            if (line == last_line) {
-                uniq++;
-                continue;
-            }
-            last_line = line;
-        }
-        
-        if (NoHexlify && is_hexlified) {
-            temp = Util::UnHexlify(line);
-            line = std::string_view(temp);
-        }
-
-        *output << line << std::endl;
-
-        if (count % 1000 == 0 && !OutputFile.empty()) {
-            if (totalLines > 0)
-            {
-                std::cerr << "\r#: " << count << "/" << totalLines << "(" << (count * 100 / totalLines) << "%) "
-                          << "<: " << small << " >: " << large << " S: " << stripped << " NP: " << nonprintable << " E: " << email << " H: " << hash << " L: " << lowered << " U: " << uniq << std::flush;
-            }
-            else
-            {
-                std::cerr << "\r#: " << count << " <: " << small << " >: " << large << " S: " << stripped << " NP: " << nonprintable << " E: " << email << " H: " << hash << " L: " << lowered << " U: " << uniq << std::flush;
-            }
-        }
+        else std::cerr << " Bytes: " << ProcessedBytes;
+        std::cerr << " <: " << Stats.Small << " >: " << Stats.Large
+                  << " S: " << Stats.Stripped << " NP: " << Stats.Nonprintable
+                  << " E: " << Stats.Emails << " H: " << Stats.Hashes
+                  << " L: " << Stats.Lowered << " U: " << Stats.Unique
+                  << " W: " << Stats.Written << std::flush;
+    };
+    WordListFilter::Progress progress;
+    if (!OutputFile.empty())
+    {
+        progress = [&](const WordListFilter::Statistics& Stats,
+                       size_t ProcessedBytes, size_t TotalBytes)
+        {
+            // The core invokes this only from its ordered writer, never workers.
+            processedBytes = ProcessedBytes;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - lastUpdate < std::chrono::milliseconds(200)) return;
+            ShowStatus(Stats, ProcessedBytes, TotalBytes);
+            lastUpdate = now;
+        };
     }
 
-    if (!OutputFile.empty()) {
-        if (totalLines > 0)
-        {
-            std::cerr << "\r#: " << count << "/" << totalLines << "(" << (count * 100 / totalLines) << "%) "
-                      << "<: " << small << " >: " << large << " S: " << stripped << " NP: " << nonprintable << " E: " << email << " H: " << hash << " L: " << lowered << " U: " << uniq << std::endl;
-        }
-        else
-        {
-            std::cerr << "\r#: " << count << " <: " << small << " >: " << large << " S: " << stripped << " NP: " << nonprintable << " E: " << email << " H: " << hash << " L: " << lowered << " U: " << uniq << std::endl;
-        }
+    // getline's sentry would otherwise flush tied cout (and synchronized stdout)
+    // for every input line, defeating buffered CLI output when reading stdin.
+    std::ostream* previousTie = input->tie(nullptr);
+    const bool success = MappedInput
+        ? WordListFilter::Filter(mapping.View(), settings, outstream, stats, error, progress)
+        : WordListFilter::Filter(*input, settings, outstream, stats, error, progress);
+    input->tie(previousTie);
+    // Always attempt the final flush and close, including after core failure.
+    const bool FlushFailed = std::fflush(output) != 0 || !outstream.good();
+    // No later stream operation should address a closed stdio handle.
+    outstream.rdbuf(nullptr);
+    const bool CloseFailed = !OutputFile.empty() && std::fclose(output) != 0;
+    if (!OutputFile.empty())
+    {
+        ShowStatus(stats, processedBytes, MappedInput ? mapping.View().size() : 0);
+        std::cerr << std::endl;
     }
+    if (!success) std::cerr << "Filtering failed: " << error << std::endl;
+    if (FlushFailed) std::cerr << "Unable to flush filter output." << std::endl;
+    if (CloseFailed) std::cerr << "Unable to close filter output." << std::endl;
+    return success && !FlushFailed && !CloseFailed ? 0 : 1;
 }
 
 int main(
@@ -253,6 +261,7 @@ int main(
     std::string_view input_file, output_file;
     size_t min = 0;
     size_t max = std::numeric_limits<size_t>::max();
+    size_t threads = 0;
     bool printable_only = false;
     bool ascii_only = false;
     bool unique = false;
@@ -285,6 +294,17 @@ int main(
             const size_t length = Util::ParseNumber<size_t>(args[++i]);
             min = length;
             max = length;
+        }
+        else if (arg == "--threads" || arg == "-t")
+        {
+            ARGCHECK();
+            const auto value = Util::TryParseNumber<size_t>(args[++i]);
+            if (!value || *value == 0)
+            {
+                std::cerr << "Thread count must be a positive integer." << std::endl;
+                return 1;
+            }
+            threads = *value;
         }
         else if (arg == "--emails" || arg == "-e")
         {
@@ -322,12 +342,13 @@ int main(
             std::cout << "  --min, -m <#>        Specify the minimum number of bytes" << std::endl;
             std::cout << "  --max, -M <#>        Specify the maximum number of bytes" << std::endl;
             std::cout << "  --length, -l <#>     Specify the exact number of bytes" << std::endl;
+            std::cout << "  --threads, -t <#>    Positive worker count (default: hardware concurrency; maximum: 64)" << std::endl;
             std::cout << "  --printable, -p      Only include lines with printable UTF-8 characters" << std::endl;
             std::cout << "  --ascii, -a          Only include lines with printable ASCII characters" << std::endl;
             std::cout << "  --emails, -e         Remove lines that are valid email addresses" << std::endl;
             std::cout << "  --hashes, -H         Remove lines that are valid hashes" << std::endl;
             std::cout << "  --strip, -s          Strip leading and trailing whitespace from lines" << std::endl;
-            std::cout << "  --unique, -u         Remove duplicate lines" << std::endl;
+            std::cout << "  --unique, -u         Remove adjacent duplicate retained lines" << std::endl;
             std::cout << "  --no-hexlify, -x     Do not output hexlified words" << std::endl;
             std::cout << "  --help, -h           Show this help message" << std::endl;
             return 0;
@@ -343,11 +364,6 @@ int main(
         }
     }
 
-    if (!input_file.empty() && !std::filesystem::exists(input_file))
-    {
-        std::cerr << "Input file does not exist: " << input_file << std::endl;
-        return 1;
-    }
-
-    WordlistFilter(input_file, output_file, min, max, printable_only, ascii_only, strip_emails, strip_hashes, unique, no_hexlify, strip);
+    return WordlistFilter(input_file, output_file, min, max, printable_only, ascii_only,
+        strip_emails, strip_hashes, unique, no_hexlify, strip, threads);
 }

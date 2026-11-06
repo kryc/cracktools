@@ -100,6 +100,22 @@ target_include_directories(wordlistsort_unittest
 target_link_libraries(wordlistsort_unittest gtest_main gmp gmpxx)
 add_test(NAME wordlistsort_unittest COMMAND wordlistsort_unittest)
 
+add_executable(wordlistfilter_unittest EXCLUDE_FROM_ALL
+    WordlistFilterUnittest.cpp
+    ../src/WordlistFilter.cpp
+    ../src/Util.cpp)
+target_include_directories(wordlistfilter_unittest PUBLIC ../src/)
+target_link_libraries(wordlistfilter_unittest gtest_main dispatchqueue gmp gmpxx)
+add_test(NAME wordlistfilter_unittest COMMAND wordlistfilter_unittest)
+set_tests_properties(wordlistfilter_unittest PROPERTIES TIMEOUT 90)
+add_test(NAME wordlistfilter_help COMMAND $<TARGET_FILE:wordlistfilter> --help)
+add_test(NAME wordlistfilter_cli
+    COMMAND ${CMAKE_COMMAND}
+        -DFILTER=$<TARGET_FILE:wordlistfilter>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/wordlistfilter_integration
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/WordlistFilterIntegration.cmake)
+set_tests_properties(wordlistfilter_cli PROPERTIES TIMEOUT 60)
+
 # ASCII word-list manipulation unittest
 find_package(Threads REQUIRED)
 add_executable(wordlist_unittest EXCLUDE_FROM_ALL

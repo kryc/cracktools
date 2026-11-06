@@ -206,6 +206,52 @@ in-memory: records, sorted results, and mapped pages consume RAM; no external
 sort or hard memory limit is provided. Do not modify or truncate inputs while
 the command runs, and do not redirect output onto an input file.
 
+### wordlistfilter
+
+`wordlistfilter` filters words by decoded byte length (`--min`, `--max`,
+`--length`), printable UTF-8 (`--printable`), or printable ASCII (`--ascii`).
+It can strip leading/trailing whitespace (`--strip`), remove likely email
+addresses (`--emails`) and hashes (`--hashes`), and decode retained hex-encoded
+words on output (`--no-hexlify`, or `-x`). Existing filtering and hex-normalization
+behavior is preserved; no ICU-based transformations are added. Input is split
+on LF, preserving CR bytes unless the existing filters remove them.
+
+With no input path it reads stdin; output defaults to stdout. `--output` (or
+`-o`) writes a file and enables cumulative filter statistics on stderr, throttled
+to roughly 200 ms plus a final summary. Regular-file progress uses processed
+bytes for its percentage, without a preliminary line-counting pass. Streaming
+progress reports counts and processed bytes without inventing a known total.
+
+Filtering uses one unregistered worker pool and an ordered writer, so retained
+words stay in input order regardless of completion order. `--threads` (or `-t`)
+accepts a positive worker count; the default uses hardware concurrency with a
+fallback of one, and counts are capped at 64. Small mapped files may use fewer
+workers. Batches contain at most 8,192 lines and approximately 1 MiB of input,
+except that an individual long line is never split. The in-flight window is
+bounded at twice the worker count, with at most one additional batch being
+prepared; the command does not accumulate the whole filtered result in memory.
+Long lines and transformed output can still increase individual batch memory.
+
+Regular files use memory-mapped views whose mapping remains alive until all
+workers finish. Do not modify or truncate mapped inputs during filtering.
+Stdin and nonregular inputs, such as FIFOs, use streaming batches that own their
+line storage: workers never reference a reused input buffer. Both paths preserve
+the same filtering behavior and ordered output.
+
+`--unique` (or `-u`) suppresses only **adjacent retained comparison keys**, not
+duplicates throughout the file. Rejected lines do not interrupt adjacency.
+Comparison happens after filtering and normal hex normalization, but before
+`--no-hexlify` decodes final output; distinct retained keys can therefore still
+produce identical decoded output. The existing initially empty comparison key
+also suppresses leading empty retained words when uniqueness is enabled.
+
+The CLI writes buffered blocks, not one flushed line per word, and reports write,
+flush, and output-close failures with a nonzero exit status. Invalid length
+ranges and input open/mapping failures also fail. Before opening or truncating a
+named output, it rejects input/output file identity, including symlinks and hard
+links (and redirected regular stdin). Never redirect stdout onto an input file:
+the shell can truncate it before the command starts, outside this protection.
+
 ### wordlistsort
 
 `wordlistsort` normalizes and sorts a word list. It decodes valid `$HEX[]` input before sorting by decoded byte value, then applies standard `$HEX[]` encoding to output words where required.
