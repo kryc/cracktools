@@ -6,7 +6,6 @@
 //  Copyright © 2025 Kryc. All rights reserved.
 //
 
-#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +17,7 @@
 #include <sys/stat.h>
 
 #include "LineReader.hpp"
+#include "StatusLine.hpp"
 #include "Util.hpp"
 #include "UnsafeBuffer.hpp"
 #include "WordlistFilter.hpp"
@@ -195,25 +195,25 @@ WordlistFilter(
     WordListFilter::Statistics stats;
     std::string error;
 
-    size_t processedBytes = 0;
-    auto lastUpdate = std::chrono::steady_clock::time_point{};
-    const auto ShowStatus = [&](const WordListFilter::Statistics& Stats,
-                                size_t ProcessedBytes, size_t TotalBytes)
-    {
-        std::cerr << "\r#: " << Stats.Count;
-        if (MappedInput)
-        {
-            const size_t Percent = TotalBytes == 0 ? 100 : static_cast<size_t>(
-                static_cast<long double>(ProcessedBytes) * 100 / TotalBytes);
-            std::cerr << " Bytes: " << ProcessedBytes << "/" << TotalBytes << "(" << Percent << "%)";
-        }
-        else std::cerr << " Bytes: " << ProcessedBytes;
-        std::cerr << " <: " << Stats.Small << " >: " << Stats.Large
-                  << " S: " << Stats.Stripped << " NP: " << Stats.Nonprintable
-                  << " E: " << Stats.Emails << " H: " << Stats.Hashes
-                  << " L: " << Stats.Lowered << " U: " << Stats.Unique
-                  << " W: " << Stats.Written << std::flush;
-    };
+    cracktools::StatusLine Status(std::cerr, !OutputFile.empty(),
+        cracktools::StatusLine::Labels::Compact);
+    using Format = cracktools::StatusLine::Format;
+    const auto CountField = Status.Register("Count", "Processed", "#", Format::Integer);
+    const auto ProcessedBytesField = Status.Register("ProcessedBytes", "Bytes", "Bytes", Format::Integer, "B");
+    const auto TotalBytesField = Status.Register("TotalBytes", "Total", "Total", Format::Integer, "B");
+    const auto ProgressField = Status.Register("Progress", "Progress", "P", Format::Percentage, {}, 0);
+    const auto SmallField = Status.Register("Small", "Too short", "<", Format::Integer);
+    const auto LargeField = Status.Register("Large", "Too long", ">", Format::Integer);
+    const auto StrippedField = Status.Register("Stripped", "Stripped", "S", Format::Integer);
+    const auto NonprintableField = Status.Register("Nonprintable", "Nonprintable", "NP", Format::Integer);
+    const auto EmailsField = Status.Register("Emails", "Emails", "E", Format::Integer);
+    const auto HashesField = Status.Register("Hashes", "Hashes", "H", Format::Integer);
+    const auto LoweredField = Status.Register("Lowered", "Hex normalized", "L", Format::Integer);
+    const auto UniqueField = Status.Register("Unique", "Duplicates", "U", Format::Integer);
+    const auto WrittenField = Status.Register("Written", "Written", "W", Format::Integer);
+    Status.SetVisible(TotalBytesField, MappedInput);
+    Status.SetVisible(ProgressField, MappedInput);
+    Status.SetPrefix("Filtering:");
     WordListFilter::Progress progress;
     if (!OutputFile.empty())
     {
@@ -221,11 +221,25 @@ WordlistFilter(
                        size_t ProcessedBytes, size_t TotalBytes)
         {
             // The core invokes this only from its ordered writer, never workers.
-            processedBytes = ProcessedBytes;
-            const auto now = std::chrono::steady_clock::now();
-            if (now - lastUpdate < std::chrono::milliseconds(200)) return;
-            ShowStatus(Stats, ProcessedBytes, TotalBytes);
-            lastUpdate = now;
+            Status.Set(CountField, Stats.Count);
+            Status.Set(ProcessedBytesField, ProcessedBytes);
+            if (MappedInput)
+            {
+                Status.Set(TotalBytesField, TotalBytes);
+                const size_t Percent = TotalBytes == 0 ? 100 : static_cast<size_t>(
+                    static_cast<long double>(ProcessedBytes) * 100 / TotalBytes);
+                Status.Set(ProgressField, Percent);
+            }
+            Status.Set(SmallField, Stats.Small);
+            Status.Set(LargeField, Stats.Large);
+            Status.Set(StrippedField, Stats.Stripped);
+            Status.Set(NonprintableField, Stats.Nonprintable);
+            Status.Set(EmailsField, Stats.Emails);
+            Status.Set(HashesField, Stats.Hashes);
+            Status.Set(LoweredField, Stats.Lowered);
+            Status.Set(UniqueField, Stats.Unique);
+            Status.Set(WrittenField, Stats.Written);
+            Status.Update();
         };
     }
 
@@ -241,15 +255,17 @@ WordlistFilter(
     // No later stream operation should address a closed stdio handle.
     outstream.rdbuf(nullptr);
     const bool CloseFailed = !OutputFile.empty() && std::fclose(output) != 0;
+    const bool AllSuccess = success && !FlushFailed && !CloseFailed;
     if (!OutputFile.empty())
     {
-        ShowStatus(stats, processedBytes, MappedInput ? mapping.View().size() : 0);
-        std::cerr << std::endl;
+        Status.SetPrefix(AllSuccess ? "Done:" : "Failed:");
+        Status.Update(true);
+        Status.End();
     }
-    if (!success) std::cerr << "Filtering failed: " << error << std::endl;
-    if (FlushFailed) std::cerr << "Unable to flush filter output." << std::endl;
-    if (CloseFailed) std::cerr << "Unable to close filter output." << std::endl;
-    return success && !FlushFailed && !CloseFailed ? 0 : 1;
+    if (!success) Status.Message(std::string("Filtering failed: ") + error);
+    if (FlushFailed) Status.Message("Unable to flush filter output.");
+    if (CloseFailed) Status.Message("Unable to close filter output.");
+    return AllSuccess ? 0 : 1;
 }
 
 int main(

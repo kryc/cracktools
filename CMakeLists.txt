@@ -268,6 +268,9 @@ target_include_directories(hashlistconvert
 target_link_libraries(hashlistconvert gmp gmpxx)
 
 # WordListFilter
+add_library(statusline STATIC src/StatusLine.cpp)
+target_include_directories(statusline PUBLIC ./src/)
+
 set(WORDLISTFILTER_SOURCES
     src/WordListFilterMain.cpp
     src/WordlistFilter.cpp
@@ -278,7 +281,7 @@ target_include_directories(wordlistfilter
                             PUBLIC
                                 ./src/
                         )
-target_link_libraries(wordlistfilter dispatchqueue gmp gmpxx)
+target_link_libraries(wordlistfilter statusline dispatchqueue gmp gmpxx)
 
 # WordlistLengthSplit
 set(WORDLISTLENGTHSPLIT_SOURCES
@@ -374,7 +377,7 @@ target_link_libraries(wordlistsort gmp gmpxx)
 find_package(Threads REQUIRED)
 add_executable(wordlist src/Wordlist.cpp src/WordlistMain.cpp src/Util.cpp)
 target_include_directories(wordlist PUBLIC ./src/)
-target_link_libraries(wordlist dispatchqueue Threads::Threads gmp gmpxx)
+target_link_libraries(wordlist statusline dispatchqueue Threads::Threads gmp gmpxx)
 
 # RuleAnalyze
 set(RULEANALYZE_SOURCES

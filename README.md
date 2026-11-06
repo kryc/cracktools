@@ -24,6 +24,11 @@ cmake -DAVX=512 -DCMAKE_BUILD_TYPE=Release ..
 
 ## Tools
 
+`wordlist` and `wordlistfilter` share a field-based status renderer with configurable
+labels, formats, streams, and output modes. Their live status still uses stderr
+only when writing to a named output file. See [src/StatusLine.md](src/StatusLine.md)
+for the reusable API and threading/lifetime rules.
+
 ### cracklist
 
 Cracklist is a tool for finding passwords given a list of unsalted hashes. It takes a file containing a list of hashes and a file containing a list of possible words as input and outputs all hash:word combinations that match. If no wordlist is provided it reads passwords from stdin.

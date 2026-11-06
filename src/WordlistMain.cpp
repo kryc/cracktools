@@ -2,7 +2,6 @@
 // Wordlist
 //
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -11,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "StatusLine.hpp"
 #include "UnsafeBuffer.hpp"
 #include "Util.hpp"
 #include "Wordlist.hpp"
@@ -51,40 +51,6 @@ are escaped. Empty words are written as blank lines.
 All records and sorted results must fit in RAM. Do not modify input files.
 )";
 
-class StatusLine
-{
-public:
-    explicit StatusLine(bool Enabled) : m_Enabled(Enabled) {}
-    ~StatusLine() { End(); }
-
-    void Update(const std::string_view Message, bool Force = false)
-    {
-        if (!m_Enabled) return;
-        const auto Now = std::chrono::steady_clock::now();
-        if (!Force && Now - m_LastUpdate < std::chrono::milliseconds(200)) return;
-        std::cerr << '\r' << Message;
-        if (Message.size() < m_Width) std::cerr << std::string(m_Width - Message.size(), ' ');
-        std::cerr << std::flush;
-        m_Width = Message.size();
-        m_LastUpdate = Now;
-        m_Active = true;
-    }
-
-    void End()
-    {
-        if (m_Active)
-        {
-            std::cerr << std::endl;
-            m_Active = false;
-        }
-    }
-
-private:
-    bool m_Enabled;
-    bool m_Active = false;
-    size_t m_Width = 0;
-    std::chrono::steady_clock::time_point m_LastUpdate;
-};
 }
 
 int
@@ -239,7 +205,16 @@ main(
             << " worker count." << std::endl;
     }
 
-    StatusLine Status(!OutputFile.empty());
+    cracktools::StatusLine Status(std::cerr, !OutputFile.empty(),
+        cracktools::StatusLine::Labels::Full);
+    const auto CompletedField = Status.Register("completed", "Completed", "#",
+        cracktools::StatusLine::Format::Integer);
+    const auto TotalField = Status.Register("total", "Total", "T",
+        cracktools::StatusLine::Format::Integer);
+    const auto ProgressField = Status.Register("progress", "Progress", "P",
+        cracktools::StatusLine::Format::Percentage, {}, 0);
+    const auto WrittenField = Status.Register("written", "Written", "W",
+        cracktools::StatusLine::Format::Integer, "words");
     size_t Written = 0;
     std::optional<Wordlist::Stage> LastStage;
     Wordlist::Progress Progress;
@@ -253,20 +228,25 @@ main(
             std::string_view Units;
             switch (Info.Phase)
             {
-                case Wordlist::Stage::Mapping: Label = "Mapping input"; Units = "files"; break;
-                case Wordlist::Stage::Reading: Label = "Reading input"; Units = "chunks"; break;
-                case Wordlist::Stage::Reducing: Label = "Reducing/sorting"; Units = "partitions"; break;
+                case Wordlist::Stage::Mapping: Label = "Mapping input:"; Units = "files"; break;
+                case Wordlist::Stage::Reading: Label = "Reading input:"; Units = "chunks"; break;
+                case Wordlist::Stage::Reducing: Label = "Reducing/sorting:"; Units = "partitions"; break;
                 case Wordlist::Stage::Writing:
-                    Label = "Writing";
+                    Label = "Writing:";
                     Units = "words";
                     Written = Info.Completed;
+                    Status.Set(WrittenField, Written);
                     break;
             }
             const size_t Percent = Info.Total == 0 ? 100 : static_cast<size_t>(
                 static_cast<long double>(Info.Completed) * 100 / Info.Total);
-            Status.Update(std::string(Label) + ": " + std::to_string(Info.Completed) + "/"
-                + std::to_string(Info.Total) + " " + std::string(Units) + " ("
-                + std::to_string(Percent) + "%)", Force);
+            Status.SetPrefix(Label);
+            Status.SetUnit(CompletedField, Units);
+            Status.SetUnit(TotalField, Units);
+            Status.Set(CompletedField, Info.Completed);
+            Status.Set(TotalField, Info.Total);
+            Status.Set(ProgressField, Percent);
+            Status.Update(Force);
         };
     }
 
@@ -287,7 +267,10 @@ main(
     }
     if (!OutputFile.empty())
     {
-        Status.Update("Done: " + std::to_string(Written) + " words written.", true);
+        Status.ClearValues();
+        Status.SetPrefix("Done:");
+        Status.Set(WrittenField, Written);
+        Status.Update(true);
         Status.End();
     }
     else if (Verbose)

@@ -56,7 +56,7 @@ function(expect_file expected)
     endif()
     if(NOT error MATCHES "Mapping input" OR NOT error MATCHES "Reading input"
         OR NOT error MATCHES "Reducing/sorting" OR NOT error MATCHES "Writing"
-        OR NOT error MATCHES "Done: [0-9]+ words written")
+        OR NOT error MATCHES "Done: Written: [0-9]+ words")
         message(FATAL_ERROR "Missing file-output status stages: ${error}")
     endif()
     string(ASCII 10 newline)
@@ -105,7 +105,7 @@ if(EXISTS /dev/full)
     expect_failure(union a.txt -o /dev/full)
     execute_process(COMMAND "${WORDLIST}" union a.txt -o /dev/full
         WORKING_DIRECTORY "${TEST_DIR}" RESULT_VARIABLE result ERROR_VARIABLE error)
-    if(error MATCHES "Done: [0-9]+ words written")
+    if(error MATCHES "Done: Written: [0-9]+ words")
         message(FATAL_ERROR "Failed output must not display a success status")
     endif()
 endif()

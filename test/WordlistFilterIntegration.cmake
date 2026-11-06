@@ -29,8 +29,15 @@ endif()
 execute_process(COMMAND "${FILTER}" -t 4 -s -u -o "${TEST_DIR}/output.txt" "${TEST_DIR}/input.txt"
     RESULT_VARIABLE result ERROR_VARIABLE error TIMEOUT 10)
 file(READ "${TEST_DIR}/output.txt" output)
-if(NOT result STREQUAL "0" OR NOT output STREQUAL "A\n$HEX[413a]\nB\n" OR NOT error MATCHES "100%")
+if(NOT result STREQUAL "0" OR NOT output STREQUAL "A\n$HEX[413a]\nB\n"
+    OR NOT error MATCHES "P: 100%" OR NOT error MATCHES "Done:"
+    OR NOT error MATCHES "<: 0" OR NOT error MATCHES "W: 3")
     message(FATAL_ERROR "file output/status failed: ${result}; [${output}]; ${error}")
+endif()
+execute_process(COMMAND "${FILTER}" -t 4 -s -u -o "${TEST_DIR}/stream-output.txt"
+    INPUT_FILE "${TEST_DIR}/input.txt" RESULT_VARIABLE result ERROR_VARIABLE error TIMEOUT 10)
+if(NOT result STREQUAL "0" OR error MATCHES "Total:" OR error MATCHES " P:")
+    message(FATAL_ERROR "Streaming status must not show unknown total/progress: ${error}")
 endif()
 file(SHA256 "${TEST_DIR}/input.txt" before)
 expect_failure(-o input.txt input.txt)

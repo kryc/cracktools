@@ -100,6 +100,12 @@ target_include_directories(wordlistsort_unittest
 target_link_libraries(wordlistsort_unittest gtest_main gmp gmpxx)
 add_test(NAME wordlistsort_unittest COMMAND wordlistsort_unittest)
 
+add_executable(statusline_unittest EXCLUDE_FROM_ALL StatusLineUnittest.cpp)
+target_include_directories(statusline_unittest PUBLIC ../src/)
+target_link_libraries(statusline_unittest gtest_main statusline)
+add_test(NAME statusline_unittest COMMAND statusline_unittest)
+set_tests_properties(statusline_unittest PROPERTIES TIMEOUT 30)
+
 add_executable(wordlistfilter_unittest EXCLUDE_FROM_ALL
     WordlistFilterUnittest.cpp
     ../src/WordlistFilter.cpp
