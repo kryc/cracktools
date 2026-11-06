@@ -3,6 +3,7 @@
 //
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -30,6 +31,7 @@ Operations: union, difference, intersection, symmetric-difference,
             lower, upper, title, clean
 
 Options:
+    --output, -o <file>    Write results to a file (default: stdout).
     --threads, -t <count>  Worker count (default: hardware concurrency).
     --include-comments    Keep lines starting with '#'.
     --encoding <name>     ascii, utf8, or utf-8 (byte-preserving ASCII processing).
@@ -60,6 +62,7 @@ main(
     Wordlist::Options Settings;
     std::optional<Wordlist::Operation> Action;
     std::vector<std::filesystem::path> Files;
+    std::filesystem::path OutputFile;
     bool Verbose = false;
     bool PositionalOnly = false;
 
@@ -69,6 +72,16 @@ main(
         if (!PositionalOnly && Arg == "--")
         {
             PositionalOnly = true;
+        }
+        else if (!PositionalOnly && (Arg == "--output" || Arg == "-o"))
+        {
+            ARGCHECK();
+            OutputFile = Args[++i];
+            if (OutputFile.empty())
+            {
+                std::cerr << "Output file must not be empty." << std::endl;
+                return 1;
+            }
         }
         else if (!PositionalOnly && (Arg == "--threads" || Arg == "-t"))
         {
@@ -134,7 +147,51 @@ main(
     }
     Settings.Action = *Action;
 
-    // Process the word lists and write the results to stdout.
+    std::ofstream OutputStream;
+    std::ostream* Output = &std::cout;
+    if (!OutputFile.empty())
+    {
+        std::error_code PathError;
+        const bool OutputExists = std::filesystem::exists(OutputFile, PathError);
+        if (PathError)
+        {
+            std::cerr << "Unable to check output file: " << PathError.message() << std::endl;
+            return 1;
+        }
+        // Validate inputs before opening/truncating output. equivalent follows
+        // symlinks and also detects hard links, including aliases of later inputs.
+        for (const auto& File : Files)
+        {
+            if (!std::filesystem::is_regular_file(File, PathError) || PathError)
+            {
+                std::cerr << "Unable to access regular input file: " << File << std::endl;
+                return 1;
+            }
+            if (OutputExists)
+            {
+                const bool SameFile = std::filesystem::equivalent(File, OutputFile, PathError);
+                if (PathError)
+                {
+                    std::cerr << "Unable to check output file: " << PathError.message() << std::endl;
+                    return 1;
+                }
+                if (SameFile)
+                {
+                    std::cerr << "Input and output must be different files." << std::endl;
+                    return 1;
+                }
+            }
+        }
+        OutputStream.open(OutputFile, std::ios::out | std::ios::binary);
+        if (!OutputStream.is_open())
+        {
+            std::cerr << "Unable to open output file: " << OutputFile << std::endl;
+            return 1;
+        }
+        Output = &OutputStream;
+    }
+
+    // Process the word lists and write the results to the selected destination.
     if (Verbose)
     {
         for (const auto& File : Files)
@@ -147,9 +204,16 @@ main(
     }
 
     std::string Error;
-    if (!Wordlist::Process(Files, Settings, std::cout, Error))
+    const bool Success = Wordlist::Process(Files, Settings, *Output, Error);
+    if (OutputStream.is_open()) OutputStream.close();
+    if (!Success)
     {
         std::cerr << Error << std::endl;
+        return 1;
+    }
+    if (!Output->good())
+    {
+        std::cerr << "Unable to close wordlist output: " << OutputFile << std::endl;
         return 1;
     }
     if (Verbose)

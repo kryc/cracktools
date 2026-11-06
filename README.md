@@ -164,8 +164,11 @@ Use `--input-sample` with `--seed` for a reproducible faster approximation in ei
 `wordlist` is a multithreaded, ASCII-only C++ counterpart to the Python wordlist
 tool. It supports `union`, `difference`, `intersection`, `symmetric-difference`,
 `lower`, `upper`, `title`, and `clean`. Pass an operation and one or more regular
-input files; output goes to stdout. Use `--threads` (or `-t`) to set a positive
-worker count; the default uses hardware concurrency.
+input files; output goes to stdout by default. Use `--output <file>` (or `-o`)
+to write directly to a file. Existing output files are replaced; paths referring
+to any input, including hard links and symlinks, are rejected before opening output.
+Write and close failures return a nonzero exit status. Use `--threads` (or `-t`)
+to set a positive worker count; the default uses hardware concurrency.
 
 Set membership is based on decoded words, with duplicates within a file ignored.
 Difference subtracts every later file from the first. Intersection requires a
