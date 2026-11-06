@@ -444,6 +444,33 @@ TEST(Util, UnHexlify)
     EXPECT_EQ(normalString, "Normal String");
 }
 
+TEST(Util, UnHexlifyDirectStringHandlesEveryByteAndCase)
+{
+    std::string bytes;
+    for (unsigned value = 0; value < 256; ++value) bytes.push_back(static_cast<char>(value));
+    const std::string lower = "$HEX[" + Util::ToHex(bytes, Util::Case::Lower) + "]";
+    const std::string upper = "$HEX[" + Util::ToHex(bytes, Util::Case::Upper) + "]";
+    EXPECT_EQ(Util::UnHexlify(lower), bytes);
+    EXPECT_EQ(Util::UnHexlify(upper), bytes);
+    EXPECT_EQ(Util::UnHexlify("$HEX[00aB7fFF]"), std::string("\0\xab\x7f\xff", 4));
+    const std::string backing = "prefix" + lower + "suffix";
+    EXPECT_EQ(Util::UnHexlify(std::string_view(backing).substr(6, lower.size())), bytes);
+    EXPECT_EQ(backing, "prefix" + lower + "suffix");
+}
+
+TEST(Util, UnHexlifyDirectStringPreservesInvalidAndPlainInputs)
+{
+    for (const std::string_view value : {"", "plain", "$HEX[]", "$HEX[0]", "$HEX[GG]",
+        "$HEX[41", "$hex[41]", "$HEX[41]\r", "$HEX[41]suffix"})
+    {
+        EXPECT_EQ(Util::UnHexlify(value), value);
+    }
+    const std::string binary("plain\0text", 10);
+    EXPECT_EQ(Util::UnHexlify(binary), binary);
+    const std::string invalid = "$HEX[" + std::string("\xff\xff", 2) + "]";
+    EXPECT_EQ(Util::UnHexlify(invalid), invalid);
+}
+
 TEST(Util, ParseHex)
 {
     std::string hexStr = "48656C6C6F2C20576F726C6421";

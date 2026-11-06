@@ -155,6 +155,32 @@ ParseHexInplace(
 	return length;
 }
 
+const size_t
+ParseHexToString(
+	const std::string_view HexString,
+	std::string& Output,
+	const size_t MaxBytes
+)
+{
+	CHECKA(HexString.size() % 2 == 0, "Hex string must have even length");
+	Output.clear();
+	Output.reserve((HexString.size() + 1) / 2);
+	
+	for (size_t i = 0; i < HexString.size() && Output.size() < MaxBytes; i+=2)
+	{
+		uint8_t upper = HEX_LOOKUP[(uint8_t)HexString[i]];
+		uint8_t lower = HEX_LOOKUP[(uint8_t)HexString[i + 1]];
+		if (upper == (uint8_t)-1 || lower == (uint8_t)-1)
+		{
+			// DCHECKA(upper != (uint8_t)-1 && lower != (uint8_t)-1, "Invalid hex character encountered");
+			continue;
+		}
+		uint8_t next = (upper << 4) | lower;
+		Output.push_back(static_cast<char>(next));
+	}
+	return Output.size();
+}
+
 std::string
 ToHex(
 	std::span<const uint8_t> Bytes,
@@ -717,9 +743,10 @@ UnHexlify(
 {
 	if (IsHexlified(Value))
 	{
-		auto vec = ParseHex(Value.substr(5, Value.size() - 6));
-		auto span = std::span<const uint8_t>(vec);
-		return cracktools::AsString(span);
+		// IsHexlified guarantees complete, valid pairs.
+		std::string result;
+		ParseHexToString(Value.substr(5, Value.size() - 6), result, MAX);
+		return result;
 	}
 	return std::string(Value);
 }
