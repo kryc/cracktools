@@ -100,6 +100,12 @@ target_include_directories(wordlistsort_unittest
 target_link_libraries(wordlistsort_unittest gtest_main gmp gmpxx)
 add_test(NAME wordlistsort_unittest COMMAND wordlistsort_unittest)
 
+add_executable(mappedword_unittest EXCLUDE_FROM_ALL MappedWordUnittest.cpp ../src/Util.cpp)
+target_include_directories(mappedword_unittest PUBLIC ../src/ ../SimdHash/src/)
+target_link_libraries(mappedword_unittest gtest_main gmp gmpxx)
+add_test(NAME mappedword_unittest COMMAND mappedword_unittest)
+set_tests_properties(mappedword_unittest PROPERTIES TIMEOUT 60)
+
 add_executable(statusline_unittest EXCLUDE_FROM_ALL StatusLineUnittest.cpp)
 target_include_directories(statusline_unittest PUBLIC ../src/)
 target_link_libraries(statusline_unittest gtest_main statusline)
@@ -128,7 +134,7 @@ add_executable(wordlist_unittest EXCLUDE_FROM_ALL
     WordlistUnittest.cpp
     ../src/Util.cpp
     ../src/Wordlist.cpp)
-target_include_directories(wordlist_unittest PUBLIC ../src/)
+target_include_directories(wordlist_unittest PUBLIC ../src/ ../SimdHash/src/)
 target_link_libraries(wordlist_unittest gtest_main dispatchqueue Threads::Threads gmp gmpxx)
 add_test(NAME wordlist_unittest COMMAND wordlist_unittest)
 set_tests_properties(wordlist_unittest PROPERTIES TIMEOUT 60)

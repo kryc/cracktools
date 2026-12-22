@@ -178,25 +178,43 @@ The updating status is disabled for stdout output; `--verbose` remains independe
 Write and close failures return a nonzero exit status. Use `--threads` (or `-t`)
 to set a positive worker count; the default uses hardware concurrency.
 
+All eight operations deduplicate by default and preserve first-occurrence input
+order, independently of worker count; results are not lexically sorted.
 Set membership is based on decoded words, with duplicates within a file ignored.
-Difference subtracts every later file from the first. Intersection requires a
-word in every file. Multi-file symmetric difference retains words appearing in
-an odd number of files. Case transformations combine and deduplicate all files.
+Union and symmetric difference emit retained words in first-occurrence order
+across files in command-line argument order.
+Difference subtracts every later file from the first and preserves the first
+occurrence order of surviving words from that first file. Intersection requires a
+word in every file and keeps surviving first-file order. Multi-file symmetric
+difference retains words appearing in an odd number of files. Case transformations
+follow input-line order across files, then generated-candidate order per line;
+global deduplication retains the first transformed occurrence.
 `clean` lowercases words, converts trailing `'s` to `s`, replaces hyphenated words
-with joined and split variants, then does the same for spaces. It drops empty
+with joined and split variants, then does the same for spaces. Each expansion
+emits the joined version before its split parts; possessive conversion happens
+before expansion and is not repeated on split parts. It drops empty
 words and single characters outside `a`–`z`, preserving the Python script's
 single-character filter rather than filtering every non-letter word.
 
+For example, operands containing `z, b, y, a`, then `y, c, b`, then `y, d, c`
+produce union `z, b, y, a, c, d`, intersection `y`, difference `z, a`, and
+symmetric difference `z, y, a, d` (commas here denote separate output lines).
+`clean` on `RED-BLUE GREEN` emits `redbluegreen`, `redblue`, `green`, `red`,
+`bluegreen`, `blue` in that order after global deduplication.
+
 Lines beginning with `#` are skipped unless `--include-comments` is supplied;
-this option applies consistently to every operation. LF, CRLF, CR, and an
+this option applies consistently to every operation, before hex decoding (so a
+hex-encoded leading `#` is not a comment). LF, CRLF, CR, and an
 unterminated final line are supported. Valid nonempty `$HEX[]` payloads are
-decoded before processing. Malformed wrappers and literal `$HEX[]` stay literal.
+interpreted as decoded bytes for comparisons. Set operations read those bytes
+directly from mapped hex pairs without allocating decoded strings. Malformed
+wrappers and literal `$HEX[]` stay literal.
 Hash prefixes are not stripped. Output uses the project's standard `Util::Hexlify`
 policy: printable UTF-8 is retained unless the word contains a colon, ends in
 whitespace, or begins with `$HEX[`. Those words, control characters, and invalid
 or non-printable UTF-8 are hex-encoded; empty words become blank lines. Literal
 malformed wrappers are therefore escaped on output rather than confused with
-encoded data. Results are sorted **after** output escaping. This uses the
+encoded data. Escaping does not change first-occurrence output order. This uses the
 project's escaping policy rather than the Python script's output policy.
 
 No ICU dependency is added. **TODO: ICU-backed Unicode decoding, casing,
@@ -207,14 +225,32 @@ Unicode decoding implementations; other encodings are rejected explicitly.
 Use `--verbose` for summaries on stderr and `--` for dash-prefixed input paths.
 
 Input is memory-mapped and split into newline-aligned tasks, so large individual
-files can use several workers. Worker-local batches feed hash partitions;
-partitions independently reduce distinct-file membership and sort their escaped
-results. One `libdispatchqueue` worker pool is reused across both phases, with
-atomic-index work distribution and explicit idle barriers before mappings are
-released or reduction begins. Workers are drained and joined before output.
-A buffered k-way merge produces deterministic output. Processing is
-in-memory: records, sorted results, and mapped pages consume RAM; no external
-sort or hard memory limit is provided. Do not modify or truncate inputs while
+files can use several workers. Set operations store compact borrowed views in
+exact-sized hash partitions, retaining mappings through output. Hashing and
+comparison interpret plain and hex spellings equivalently. Set output rescans
+source mappings in input order without allocating a separate output-order index.
+Escaping is deferred to the final write pass using `Util::Hexlify`; any decoded
+or escaped strings are temporary for that one word, never retained in the index.
+Transformation operations retain owned storage for generated words with task and
+candidate ordinals to preserve their first-occurrence order, not lexical order.
+
+`difference` indexes only the first file. Each entry stores only a `std::string_view`
+(typically 16 bytes on a 64-bit build), with no cached flags. It deduplicates that
+index in place, scans later files against it,
+and uses a one-bit-per-unique-word removal bitmap. Subtraction file words are not
+retained. Counting before allocation avoids vector capacity doubling. Writing
+revisits the base mapping in source order and reuses removal bits to suppress
+duplicates, without allocating a second ordering index. File-output status also
+shows base indexing and subtraction progress.
+
+One `libdispatchqueue` worker pool is reused across processing phases, with
+atomic-index work distribution and explicit idle barriers. Workers are drained
+and joined before output.
+A buffered ordinal-ordered merge produces deterministic transformation output;
+set operations write ordered source rescans. Processing is
+in-memory: view indexes (and transformation storage) still consume RAM; no external
+sort or hard memory limit is provided. Mapped file pages are reclaimable but count
+toward resident memory while in use. Do not modify or truncate inputs while
 the command runs, and do not redirect output onto an input file.
 
 ### wordlistfilter

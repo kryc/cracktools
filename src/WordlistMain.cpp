@@ -42,13 +42,20 @@ Options:
 
 Reads regular files in parallel; keeps unique decoded words. Difference removes
 all later files from the first. Symmetric difference uses odd file membership.
+Comments are checked before decoding; valid hex aliases compare as the same word.
 ASCII casing only; other bytes are preserved. Unicode/ICU support is a TODO.
-Clean converts possessives, replaces hyphens/spaces with joined and split forms,
+Clean converts possessives before hyphen then space expansion, joined before parts,
 and removes empty words and single non-lowercase characters; no transliteration.
-Output uses project-standard $HEX[] escaping and is sorted after escaping.
+All operations deduplicate by default and preserve first-occurrence input order.
+Union/symmetric difference follow file argument order; intersection/difference
+keep surviving first-file order. Transforms follow input lines across files and
+generated candidate order, keeping the first transformed occurrence globally.
+Output uses project-standard $HEX[] escaping without changing that order.
 Printable UTF-8 is retained; colons, trailing whitespace and hex-looking words
 are escaped. Empty words are written as blank lines.
-All records and sorted results must fit in RAM. Do not modify input files.
+Set operations retain mapped word views, interpreting hex pairs on demand.
+Difference indexes only the first file and scans later files without retaining them.
+The view index must still fit in RAM. Do not modify input files.
 )";
 
 }
@@ -231,6 +238,8 @@ main(
                 case Wordlist::Stage::Mapping: Label = "Mapping input:"; Units = "files"; break;
                 case Wordlist::Stage::Reading: Label = "Reading input:"; Units = "chunks"; break;
                 case Wordlist::Stage::Reducing: Label = "Reducing/sorting:"; Units = "partitions"; break;
+                case Wordlist::Stage::Indexing: Label = "Indexing base:"; Units = "partitions"; break;
+                case Wordlist::Stage::Subtracting: Label = "Subtracting input:"; Units = "chunks"; break;
                 case Wordlist::Stage::Writing:
                     Label = "Writing:";
                     Units = "words";

@@ -376,7 +376,7 @@ target_link_libraries(wordlistsort gmp gmpxx)
 # ASCII word-list set operations and transformations
 find_package(Threads REQUIRED)
 add_executable(wordlist src/Wordlist.cpp src/WordlistMain.cpp src/Util.cpp)
-target_include_directories(wordlist PUBLIC ./src/)
+target_include_directories(wordlist PUBLIC ./src/ ./SimdHash/src/)
 target_link_libraries(wordlist statusline dispatchqueue Threads::Threads gmp gmpxx)
 
 # RuleAnalyze
