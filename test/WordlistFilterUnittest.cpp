@@ -24,6 +24,7 @@ void ExpectStatistics(const Statistics& Actual, const Statistics& Expected)
     EXPECT_EQ(Actual.Small, Expected.Small);
     EXPECT_EQ(Actual.Large, Expected.Large);
     EXPECT_EQ(Actual.Stripped, Expected.Stripped);
+    EXPECT_EQ(Actual.Whitespace, Expected.Whitespace);
     EXPECT_EQ(Actual.Nonprintable, Expected.Nonprintable);
     EXPECT_EQ(Actual.Emails, Expected.Emails);
     EXPECT_EQ(Actual.Hashes, Expected.Hashes);
@@ -185,6 +186,28 @@ TEST(WordlistFilter, StripsPlainAndHexWhitespaceBeforeOtherFilters)
     Expected.Large = 1;
     Expected.Written = 1;
     ExpectBothInputs(" a \n$HEX[20616209]\n abc\r\n", Settings, "ab\n", Expected);
+}
+
+TEST(WordlistFilter, RejectsLeadingOrTrailingWhitespaceInPlainAndHexWords)
+{
+    Options Settings;
+    Settings.StripWhitespace = true;
+    Statistics Expected;
+    Expected.Count = 13;
+    Expected.Whitespace = 8;
+    Expected.Written = 5;
+    ExpectBothInputs(" leading\ntrailing\t\ncrlf\r\n \n\ffeed\n"
+        "$HEX[0A61]\n$HEX[620b]\n$HEX[20]\n"
+        "\ntwo words\n$HEX[612062]\n$HEX[200]\nlast", Settings,
+        "\ntwo words\na b\n$HEX[200]\nlast\n", Expected);
+
+    Settings.Strip = true;
+    Settings.NoHexlify = true;
+    Expected = {};
+    Expected.Count = 3;
+    Expected.Whitespace = 2;
+    Expected.Written = 1;
+    ExpectBothInputs(" trim\n$HEX[780D]\n$HEX[610962]\n", Settings, "a\tb\n", Expected);
 }
 
 TEST(WordlistFilter, LengthLimitsUseDecodedBytesIncludingNULAndUTF8)

@@ -21,6 +21,8 @@ expect_success("A\n$HEX[413a]\nB\n" --threads 4 --strip --unique input.txt)
 expect_success("A\nA:\nA:\nB\n" -t 1 -s -u -x input.txt)
 expect_success("" --threads 4 empty.txt)
 expect_success("A\nA\nA\nB\n" -t 4 -s -l 1 input.txt)
+expect_success("A\nA\n$HEX[413a]\n$HEX[413a]\nB\n" --whitespace input.txt)
+expect_success("A\nA\n$HEX[413a]\n$HEX[413a]\nB\n" -w input.txt)
 execute_process(COMMAND "${FILTER}" -t 4 -s -u
     INPUT_FILE "${TEST_DIR}/input.txt" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10)
 if(NOT result STREQUAL "0" OR NOT output STREQUAL "A\n$HEX[413a]\nB\n")

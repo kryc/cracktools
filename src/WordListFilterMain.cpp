@@ -78,6 +78,7 @@ WordlistFilter(
     const bool Unique = false,
     const bool NoHexlify = false,
     const bool Strip = false,
+    const bool StripWhitespace = false,
     const size_t Threads = 0
 )
 {
@@ -192,6 +193,7 @@ WordlistFilter(
     settings.Unique = Unique;
     settings.NoHexlify = NoHexlify;
     settings.Strip = Strip;
+    settings.StripWhitespace = StripWhitespace;
     WordListFilter::Statistics stats;
     std::string error;
 
@@ -205,6 +207,7 @@ WordlistFilter(
     const auto SmallField = Status.Register("Small", "Too short", "<", Format::Integer);
     const auto LargeField = Status.Register("Large", "Too long", ">", Format::Integer);
     const auto StrippedField = Status.Register("Stripped", "Stripped", "S", Format::Integer);
+    const auto WhitespaceField = Status.Register("Whitespace", "Whitespace", "WS", Format::Integer);
     const auto NonprintableField = Status.Register("Nonprintable", "Nonprintable", "NP", Format::Integer);
     const auto EmailsField = Status.Register("Emails", "Emails", "E", Format::Integer);
     const auto HashesField = Status.Register("Hashes", "Hashes", "H", Format::Integer);
@@ -213,6 +216,7 @@ WordlistFilter(
     const auto WrittenField = Status.Register("Written", "Written", "W", Format::Integer);
     Status.SetVisible(TotalBytesField, MappedInput);
     Status.SetVisible(ProgressField, MappedInput);
+    Status.SetVisible(WhitespaceField, StripWhitespace);
     Status.SetPrefix("Filtering:");
     WordListFilter::Progress progress;
     if (!OutputFile.empty())
@@ -233,6 +237,7 @@ WordlistFilter(
             Status.Set(SmallField, Stats.Small);
             Status.Set(LargeField, Stats.Large);
             Status.Set(StrippedField, Stats.Stripped);
+            Status.Set(WhitespaceField, Stats.Whitespace);
             Status.Set(NonprintableField, Stats.Nonprintable);
             Status.Set(EmailsField, Stats.Emails);
             Status.Set(HashesField, Stats.Hashes);
@@ -285,6 +290,7 @@ int main(
     bool strip_hashes = false;
     bool no_hexlify = false;
     bool strip = false;
+    bool strip_whitespace = false;
 
     for (int i = 1; i < argc; i++)
     {
@@ -338,6 +344,10 @@ int main(
         {
             ascii_only = true;
         }
+        else if (arg == "--whitespace" || arg == "-w")
+        {
+            strip_whitespace = true;
+        }
         else if (arg == "--strip" || arg == "-s")
         {
             strip = true;
@@ -363,6 +373,7 @@ int main(
             std::cout << "  --ascii, -a          Only include lines with printable ASCII characters" << std::endl;
             std::cout << "  --emails, -e         Remove lines that are valid email addresses" << std::endl;
             std::cout << "  --hashes, -H         Remove lines that are valid hashes" << std::endl;
+            std::cout << "  --whitespace, -w     Remove words with leading or trailing ASCII whitespace before stripping" << std::endl;
             std::cout << "  --strip, -s          Strip leading and trailing whitespace from lines" << std::endl;
             std::cout << "  --unique, -u         Remove adjacent duplicate retained lines" << std::endl;
             std::cout << "  --no-hexlify, -x     Do not output hexlified words" << std::endl;
@@ -381,5 +392,5 @@ int main(
     }
 
     return WordlistFilter(input_file, output_file, min, max, printable_only, ascii_only,
-        strip_emails, strip_hashes, unique, no_hexlify, strip, threads);
+        strip_emails, strip_hashes, unique, no_hexlify, strip, strip_whitespace, threads);
 }

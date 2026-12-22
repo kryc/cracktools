@@ -23,6 +23,7 @@ struct Options
     bool Unique = false;
     bool NoHexlify = false;
     bool Strip = false;
+    bool StripWhitespace = false;
 };
 
 struct Statistics
@@ -31,6 +32,7 @@ struct Statistics
     size_t Small = 0;
     size_t Large = 0;
     size_t Stripped = 0;
+    size_t Whitespace = 0;
     size_t Nonprintable = 0;
     size_t Emails = 0;
     size_t Hashes = 0;

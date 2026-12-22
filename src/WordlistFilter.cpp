@@ -45,11 +45,29 @@ struct Batch
     }
 };
 
+bool HasLeadingOrTrailingWhitespace(const std::string_view Line, const bool IsHex)
+{
+    const auto IsWhitespace = [](unsigned char Byte) {
+        return Byte == ' ' || (Byte >= '\t' && Byte <= '\r');
+    };
+    if (!IsHex)
+        return !Line.empty() && (IsWhitespace(Line.front()) || IsWhitespace(Line.back()));
+
+    const auto Hex = Line.substr(5, Line.size() - 6);
+    return IsWhitespace(static_cast<unsigned char>(Util::ParseHexUint16(Hex.substr(0, 2))))
+        || IsWhitespace(static_cast<unsigned char>(Util::ParseHexUint16(Hex.substr(Hex.size() - 2))));
+}
+
 void FilterLine(const std::string_view Input, Batch& Result, const Options& Settings)
 {
     ++Result.Stats.Count;
     std::string_view Line = Input;
     bool IsHex = Util::IsHexlified(Line);
+    if (Settings.StripWhitespace && HasLeadingOrTrailingWhitespace(Line, IsHex))
+    {
+        ++Result.Stats.Whitespace;
+        return;
+    }
     if (Settings.Strip)
     {
         if (IsHex)
@@ -160,6 +178,7 @@ void AddStatistics(Statistics& Total, const Statistics& Batch)
     Total.Small += Batch.Small;
     Total.Large += Batch.Large;
     Total.Stripped += Batch.Stripped;
+    Total.Whitespace += Batch.Whitespace;
     Total.Nonprintable += Batch.Nonprintable;
     Total.Emails += Batch.Emails;
     Total.Hashes += Batch.Hashes;

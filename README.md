@@ -257,11 +257,14 @@ the command runs, and do not redirect output onto an input file.
 
 `wordlistfilter` filters words by decoded byte length (`--min`, `--max`,
 `--length`), printable UTF-8 (`--printable`), or printable ASCII (`--ascii`).
-It can strip leading/trailing whitespace (`--strip`), remove likely email
+It can trim leading/trailing whitespace (`--strip`), drop words with leading or
+trailing ASCII whitespace (`--whitespace`, or `-w`), remove likely email
 addresses (`--emails`) and hashes (`--hashes`), and decode retained hex-encoded
 words on output (`--no-hexlify`, or `-x`). Existing filtering and hex-normalization
 behavior is preserved; no ICU-based transformations are added. Input is split
 on LF, preserving CR bytes unless the existing filters remove them.
+`--whitespace` checks plain words and decoded `$HEX[...]` bytes before
+trimming, so it rejects CRLF lines whose retained CR is trailing whitespace.
 
 With no input path it reads stdin; output defaults to stdout. `--output` (or
 `-o`) writes a file and enables cumulative filter statistics on stderr, throttled
