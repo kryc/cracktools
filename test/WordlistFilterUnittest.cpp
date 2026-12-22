@@ -28,6 +28,7 @@ void ExpectStatistics(const Statistics& Actual, const Statistics& Expected)
     EXPECT_EQ(Actual.Nonprintable, Expected.Nonprintable);
     EXPECT_EQ(Actual.Emails, Expected.Emails);
     EXPECT_EQ(Actual.Hashes, Expected.Hashes);
+    EXPECT_EQ(Actual.Unselected, Expected.Unselected);
     EXPECT_EQ(Actual.Lowered, Expected.Lowered);
     EXPECT_EQ(Actual.Unique, Expected.Unique);
     EXPECT_EQ(Actual.Written, Expected.Written);
@@ -287,6 +288,39 @@ TEST(WordlistFilter, EmailsDecodeButHashesCheckCurrentSpelling)
     ExpectBothInputs(Input, Settings, "a@example.com\n" + Hash + "\n", Expected);
     Settings.NoHexlify = true;
     ExpectBothInputs(Input, Settings, "a@example.com\n" + Hash + "\n", Expected);
+}
+
+TEST(WordlistFilter, PositiveFiltersUseExistingChecksAndKeepAnyMatch)
+{
+    const std::string Hash(32, 'a');
+    std::string HexHash = "$HEX[";
+    for (size_t i = 0; i < 32; ++i) HexHash += "61";
+    HexHash += "]";
+    const std::string Input = "word\nab@example.com\n$HEX[6162406578616d706c652e636f6d]\n"
+        + Hash + "\n" + HexHash + "\n leading\n$HEX[6109]\ntwo words\n";
+    Options Settings;
+    Settings.KeepEmails = true;
+    Settings.KeepHashes = true;
+    Statistics Expected;
+    Expected.Count = 8;
+    Expected.Unselected = 5;
+    Expected.Written = 3;
+    ExpectBothInputs(Input, Settings, "ab@example.com\nab@example.com\n" + Hash + "\n", Expected);
+
+    Settings.StripEmails = true;
+    Expected.Emails = 2;
+    Expected.Written = 1;
+    ExpectBothInputs(Input, Settings, Hash + "\n", Expected);
+
+    Settings = {};
+    Settings.KeepWhitespace = true;
+    Settings.Strip = true;
+    Expected = {};
+    Expected.Count = 8;
+    Expected.Stripped = 2;
+    Expected.Unselected = 6;
+    Expected.Written = 2;
+    ExpectBothInputs(Input, Settings, "leading\na\n", Expected);
 }
 
 TEST(WordlistFilter, UniqueUsesAdjacentRetainedKeysAndSkipsLeadingEmptyKeys)

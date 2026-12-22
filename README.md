@@ -266,6 +266,13 @@ on LF, preserving CR bytes unless the existing filters remove them.
 `--whitespace` checks plain words and decoded `$HEX[...]` bytes before
 trimming, so it rejects CRLF lines whose retained CR is trailing whitespace.
 
+Use `+e` to keep likely email addresses, `+H` to keep hash-like lines, or `+w`
+to keep words with leading or trailing ASCII whitespace. Multiple `+` switches
+keep entries that match **any** selected category (for example, `+e +H` keeps
+emails or hashes). Other filters still apply. Like their removal counterparts,
+`+e` checks decoded `$HEX[...]` entries, `+H` checks the current spelling before
+hex normalization, and `+w` checks for whitespace before `--strip` trims it.
+
 With no input path it reads stdin; output defaults to stdout. `--output` (or
 `-o`) writes a file and enables cumulative filter statistics on stderr, throttled
 to roughly 200 ms plus a final summary. Regular-file progress uses processed

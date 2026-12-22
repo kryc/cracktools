@@ -1,6 +1,8 @@
 file(MAKE_DIRECTORY "${TEST_DIR}")
 file(WRITE "${TEST_DIR}/input.txt" " A \n$HEX[41]\nA\n$HEX[413A]\n$HEX[413a]\nB\n")
 file(WRITE "${TEST_DIR}/empty.txt" "")
+set(sample_hash "0123456789abcdef0123456789abcdef")
+file(WRITE "${TEST_DIR}/positive.txt" "plain\nab@example.com\n${sample_hash}\n spaced \ntwo words\n")
 function(expect_success expected)
     execute_process(COMMAND "${FILTER}" ${ARGN}
         WORKING_DIRECTORY "${TEST_DIR}"
@@ -23,6 +25,11 @@ expect_success("" --threads 4 empty.txt)
 expect_success("A\nA\nA\nB\n" -t 4 -s -l 1 input.txt)
 expect_success("A\nA\n$HEX[413a]\n$HEX[413a]\nB\n" --whitespace input.txt)
 expect_success("A\nA\n$HEX[413a]\n$HEX[413a]\nB\n" -w input.txt)
+expect_success("ab@example.com\n" +e positive.txt)
+expect_success("${sample_hash}\n" +H positive.txt)
+expect_success(" spaced \n" +w positive.txt)
+expect_success("ab@example.com\n${sample_hash}\n spaced \n" +w +H +e positive.txt)
+expect_success("ab@example.com\n" +e +H --max 20 positive.txt)
 execute_process(COMMAND "${FILTER}" -t 4 -s -u
     INPUT_FILE "${TEST_DIR}/input.txt" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10)
 if(NOT result STREQUAL "0" OR NOT output STREQUAL "A\n$HEX[413a]\nB\n")

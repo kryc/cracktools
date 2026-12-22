@@ -10,7 +10,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <limits>
 #include <streambuf>
 #include <string>
 #include <string_view>
@@ -69,20 +68,10 @@ int
 WordlistFilter(
     const std::string_view InputFile,
     const std::string_view OutputFile,
-    const size_t Min = 1,
-    const size_t Max = std::numeric_limits<size_t>::max(),
-    const bool PrintableOnly = false,
-    const bool ASCIIOnly = false,
-    const bool StripEmails = false,
-    const bool StripHashes = false,
-    const bool Unique = false,
-    const bool NoHexlify = false,
-    const bool Strip = false,
-    const bool StripWhitespace = false,
-    const size_t Threads = 0
+    const WordListFilter::Options& settings
 )
 {
-    if (Min > Max)
+    if (settings.Min > settings.Max)
     {
         std::cerr << "Minimum length must not exceed maximum length." << std::endl;
         return 1;
@@ -182,18 +171,6 @@ WordlistFilter(
     FilterOutputBuffer buffer(output);
     std::ostream outstream(&buffer);
 
-    WordListFilter::Options settings;
-    settings.Min = Min;
-    settings.Max = Max;
-    settings.Threads = Threads;
-    settings.PrintableOnly = PrintableOnly;
-    settings.ASCIIOnly = ASCIIOnly;
-    settings.StripEmails = StripEmails;
-    settings.StripHashes = StripHashes;
-    settings.Unique = Unique;
-    settings.NoHexlify = NoHexlify;
-    settings.Strip = Strip;
-    settings.StripWhitespace = StripWhitespace;
     WordListFilter::Statistics stats;
     std::string error;
 
@@ -211,12 +188,14 @@ WordlistFilter(
     const auto NonprintableField = Status.Register("Nonprintable", "Nonprintable", "NP", Format::Integer);
     const auto EmailsField = Status.Register("Emails", "Emails", "E", Format::Integer);
     const auto HashesField = Status.Register("Hashes", "Hashes", "H", Format::Integer);
+    const auto UnselectedField = Status.Register("Unselected", "Unselected", "NS", Format::Integer);
     const auto LoweredField = Status.Register("Lowered", "Hex normalized", "L", Format::Integer);
     const auto UniqueField = Status.Register("Unique", "Duplicates", "U", Format::Integer);
     const auto WrittenField = Status.Register("Written", "Written", "W", Format::Integer);
     Status.SetVisible(TotalBytesField, MappedInput);
     Status.SetVisible(ProgressField, MappedInput);
-    Status.SetVisible(WhitespaceField, StripWhitespace);
+    Status.SetVisible(WhitespaceField, settings.StripWhitespace);
+    Status.SetVisible(UnselectedField, settings.HasPositiveFilters());
     Status.SetPrefix("Filtering:");
     WordListFilter::Progress progress;
     if (!OutputFile.empty())
@@ -241,6 +220,7 @@ WordlistFilter(
             Status.Set(NonprintableField, Stats.Nonprintable);
             Status.Set(EmailsField, Stats.Emails);
             Status.Set(HashesField, Stats.Hashes);
+            Status.Set(UnselectedField, Stats.Unselected);
             Status.Set(LoweredField, Stats.Lowered);
             Status.Set(UniqueField, Stats.Unique);
             Status.Set(WrittenField, Stats.Written);
@@ -280,17 +260,7 @@ int main(
 {
     auto args = cracktools::ParseArgv(argv, argc);
     std::string_view input_file, output_file;
-    size_t min = 0;
-    size_t max = std::numeric_limits<size_t>::max();
-    size_t threads = 0;
-    bool printable_only = false;
-    bool ascii_only = false;
-    bool unique = false;
-    bool strip_emails = false;
-    bool strip_hashes = false;
-    bool no_hexlify = false;
-    bool strip = false;
-    bool strip_whitespace = false;
+    WordListFilter::Options settings;
 
     for (int i = 1; i < argc; i++)
     {
@@ -303,19 +273,19 @@ int main(
         else if (arg == "--min" || arg == "-m")
         {
             ARGCHECK();
-            min = Util::ParseNumber<size_t>(args[++i]);
+            settings.Min = Util::ParseNumber<size_t>(args[++i]);
         }
         else if (arg == "--max" || arg == "-M")
         {
             ARGCHECK();
-            max = Util::ParseNumber<size_t>(args[++i]);
+            settings.Max = Util::ParseNumber<size_t>(args[++i]);
         }
         else if (arg == "--length" || arg == "-l")
         {
             ARGCHECK();
             const size_t length = Util::ParseNumber<size_t>(args[++i]);
-            min = length;
-            max = length;
+            settings.Min = length;
+            settings.Max = length;
         }
         else if (arg == "--threads" || arg == "-t")
         {
@@ -326,39 +296,51 @@ int main(
                 std::cerr << "Thread count must be a positive integer." << std::endl;
                 return 1;
             }
-            threads = *value;
+            settings.Threads = *value;
         }
         else if (arg == "--emails" || arg == "-e")
         {
-            strip_emails = true;
+            settings.StripEmails = true;
+        }
+        else if (arg == "+e")
+        {
+            settings.KeepEmails = true;
         }
         else if (arg == "--hashes" || arg == "-H")
         {
-            strip_hashes = true;
+            settings.StripHashes = true;
+        }
+        else if (arg == "+H")
+        {
+            settings.KeepHashes = true;
         }
         else if (arg == "--printable" || arg == "-p")
         {
-            printable_only = true;
+            settings.PrintableOnly = true;
         }
         else if (arg == "--ascii" || arg == "-a")
         {
-            ascii_only = true;
+            settings.ASCIIOnly = true;
         }
         else if (arg == "--whitespace" || arg == "-w")
         {
-            strip_whitespace = true;
+            settings.StripWhitespace = true;
+        }
+        else if (arg == "+w")
+        {
+            settings.KeepWhitespace = true;
         }
         else if (arg == "--strip" || arg == "-s")
         {
-            strip = true;
+            settings.Strip = true;
         }
         else if (arg == "--unique" || arg == "-u")
         {
-            unique = true;
+            settings.Unique = true;
         }
         else if (arg == "--no-hexlify" || arg == "-x")
         {
-            no_hexlify = true;
+            settings.NoHexlify = true;
         }
         else if (arg == "--help" || arg == "-h")
         {
@@ -372,12 +354,16 @@ int main(
             std::cout << "  --printable, -p      Only include lines with printable UTF-8 characters" << std::endl;
             std::cout << "  --ascii, -a          Only include lines with printable ASCII characters" << std::endl;
             std::cout << "  --emails, -e         Remove lines that are valid email addresses" << std::endl;
+            std::cout << "  +e                   Select likely email addresses" << std::endl;
             std::cout << "  --hashes, -H         Remove lines that are valid hashes" << std::endl;
+            std::cout << "  +H                   Select lines that look like hashes" << std::endl;
+            std::cout << "  +w                   Select words with leading or trailing ASCII whitespace before stripping" << std::endl;
             std::cout << "  --whitespace, -w     Remove words with leading or trailing ASCII whitespace before stripping" << std::endl;
             std::cout << "  --strip, -s          Strip leading and trailing whitespace from lines" << std::endl;
             std::cout << "  --unique, -u         Remove adjacent duplicate retained lines" << std::endl;
             std::cout << "  --no-hexlify, -x     Do not output hexlified words" << std::endl;
             std::cout << "  --help, -h           Show this help message" << std::endl;
+            std::cout << "  When + filters are used, a word must match at least one of them and pass all other filters." << std::endl;
             return 0;
         }
         else if (input_file.empty())
@@ -391,6 +377,5 @@ int main(
         }
     }
 
-    return WordlistFilter(input_file, output_file, min, max, printable_only, ascii_only,
-        strip_emails, strip_hashes, unique, no_hexlify, strip, strip_whitespace, threads);
+    return WordlistFilter(input_file, output_file, settings);
 }

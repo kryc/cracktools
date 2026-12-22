@@ -63,7 +63,9 @@ void FilterLine(const std::string_view Input, Batch& Result, const Options& Sett
     ++Result.Stats.Count;
     std::string_view Line = Input;
     bool IsHex = Util::IsHexlified(Line);
-    if (Settings.StripWhitespace && HasLeadingOrTrailingWhitespace(Line, IsHex))
+    const bool HasWhitespace = (Settings.StripWhitespace || Settings.KeepWhitespace)
+        && HasLeadingOrTrailingWhitespace(Line, IsHex);
+    if (Settings.StripWhitespace && HasWhitespace)
     {
         ++Result.Stats.Whitespace;
         return;
@@ -119,16 +121,26 @@ void FilterLine(const std::string_view Input, Batch& Result, const Options& Sett
         if (!Decoded) Decoded = Result.Keep(Util::UnHexlify(Line));
         return *Decoded;
     };
-    if (Settings.StripEmails && Util::IsLikelyValidEmail(IsHex ? Decode() : Line))
+    const bool IsEmail = (Settings.StripEmails || Settings.KeepEmails)
+        && Util::IsLikelyValidEmail(IsHex ? Decode() : Line);
+    if (Settings.StripEmails && IsEmail)
     {
         ++Result.Stats.Emails;
         return;
     }
     // Match the existing tool: hash filtering checks the current spelling, not a
     // decoded hex payload, and runs before printable hex words become plain text.
-    if (Settings.StripHashes && Util::IsLikelyValidHash(Line))
+    const bool IsHash = (Settings.StripHashes || Settings.KeepHashes) && Util::IsLikelyValidHash(Line);
+    if (Settings.StripHashes && IsHash)
     {
         ++Result.Stats.Hashes;
+        return;
+    }
+    const bool Selected = (Settings.KeepEmails && IsEmail)
+        || (Settings.KeepHashes && IsHash) || (Settings.KeepWhitespace && HasWhitespace);
+    if (Settings.HasPositiveFilters() && !Selected)
+    {
+        ++Result.Stats.Unselected;
         return;
     }
     if (IsHex && !Util::NeedsHexlify(Decode()))
@@ -182,6 +194,7 @@ void AddStatistics(Statistics& Total, const Statistics& Batch)
     Total.Nonprintable += Batch.Nonprintable;
     Total.Emails += Batch.Emails;
     Total.Hashes += Batch.Hashes;
+    Total.Unselected += Batch.Unselected;
     Total.Lowered += Batch.Lowered;
 }
 

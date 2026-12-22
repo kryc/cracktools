@@ -24,6 +24,14 @@ struct Options
     bool NoHexlify = false;
     bool Strip = false;
     bool StripWhitespace = false;
+    bool KeepEmails = false;
+    bool KeepHashes = false;
+    bool KeepWhitespace = false;
+
+    [[nodiscard]] bool HasPositiveFilters() const
+    {
+        return KeepEmails || KeepHashes || KeepWhitespace;
+    }
 };
 
 struct Statistics
@@ -36,6 +44,7 @@ struct Statistics
     size_t Nonprintable = 0;
     size_t Emails = 0;
     size_t Hashes = 0;
+    size_t Unselected = 0;
     size_t Lowered = 0;
     size_t Unique = 0;
     size_t Written = 0;
