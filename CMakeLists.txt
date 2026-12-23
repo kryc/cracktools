@@ -170,6 +170,8 @@ target_link_libraries(simdcrack gmp gmpxx simdhash dispatchqueue)
 
 # Wordgen
 set(WORDGEN_SOURCES
+    src/MarkovWordGenerator.cpp
+    src/Util.cpp
     src/WordGenerator.cpp
     src/WordGenMain.cpp
 )

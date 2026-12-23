@@ -6,13 +6,14 @@
 //  Copyright © 2025 Kryc. All rights reserved.
 //
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <string_view>
 
-
+#include "MarkovWordGenerator.hpp"
 #include "UnsafeBuffer.hpp"
 #include "Util.hpp"
 #include "WordGenerator.hpp"
@@ -31,6 +32,8 @@ Options:
   --max <value>       Set the maximum password length.
   --length <value>    Set the exact password length.
   --charset <string>  Set the character set to use.
+  --markov <path>     Use a Markov model file for word generation.
+  --prob <value>      Set the minimum transition probability for Markov mode.
   --prefix <string>   Set the prefix for generated words.
   --postfix <string>  Set the postfix for generated words.
   --restore <string>  Restore from the given word.
@@ -77,6 +80,9 @@ int main(
     size_t max = std::numeric_limits<size_t>::max();
     std::string_view restore;
     std::string_view charset = ASCII;
+    bool charsetSpecified = false;
+    std::string_view markovPath;
+    double minProb = 0.0;
     std::string_view prefix;
     std::string_view postfix;
     std::string_view additional;
@@ -103,11 +109,28 @@ int main(
         {
             ARGCHECK();
             charset = ParseCharset(args[++i]);
+            charsetSpecified = true;
         }
         else if (arg == "--additional" || arg == "-a")
         {
             ARGCHECK();
             additional = ParseCharset(args[++i]);
+        }
+        else if (arg == "--markov")
+        {
+            ARGCHECK();
+            markovPath = args[++i];
+        }
+        else if (arg == "--prob")
+        {
+            ARGCHECK();
+            const auto parsed = Util::TryParseNumber<double>(args[++i]);
+            if (!parsed.has_value() || !std::isfinite(*parsed) || *parsed < 0.0 || *parsed > 1.0)
+            {
+                std::cerr << "Invalid minimum probability (expected value in [0, 1]): " << args[i] << std::endl;
+                return 1;
+            }
+            minProb = *parsed;
         }
         else if (arg == "--length" || arg == "-l")
         {
@@ -151,6 +174,86 @@ int main(
         }
         std::getline(restoreFile, restorePoint);
         restoreFile.close();
+    }
+
+    if (!markovPath.empty())
+    {
+        if (min > max)
+        {
+            std::cerr << "Minimum length cannot exceed maximum length" << std::endl;
+            return 1;
+        }
+
+        MarkovWordGenerator generator(markovPath, prefix, postfix);
+        if (minProb > 0.0)
+        {
+            generator.SetMinProbability(minProb);
+        }
+        if (charsetSpecified || !additional.empty())
+        {
+            std::string usedCharset = std::string(charset);
+            if (!additional.empty())
+            {
+                usedCharset += std::string(additional);
+            }
+            generator.SetCharset(usedCharset);
+        }
+        if (!generator.LoadModel())
+        {
+            return 1;
+        }
+
+        const mpz_class lowerbound = generator.WordLengthIndex(min);
+        const bool hasUpperbound = (max != std::numeric_limits<size_t>::max());
+        const mpz_class upperbound = hasUpperbound ? generator.WordLengthIndex(max + 1) : mpz_class(0);
+        mpz_class startpoint = lowerbound;
+
+        if (!restorePoint.empty())
+        {
+            std::string_view core(restorePoint);
+            if (!prefix.empty() && core.starts_with(prefix))
+            {
+                core.remove_prefix(prefix.size());
+            }
+            if (!postfix.empty() && core.ends_with(postfix))
+            {
+                core.remove_suffix(postfix.size());
+            }
+
+            startpoint = generator.Parse(core);
+            if (startpoint < 0)
+            {
+                std::cerr << "Restore point is not in Markov model: " << restorePoint << std::endl;
+                return 1;
+            }
+        }
+
+        if (hasUpperbound && startpoint > upperbound)
+        {
+            std::cerr << "Restore point is out of range" << std::endl;
+            return 1;
+        }
+
+        for (mpz_class i = startpoint; !hasUpperbound || i < upperbound; i++)
+        {
+            std::string word = generator.Generate(i);
+            if (word.empty())
+            {
+                break;
+            }
+            std::cout << word << std::endl;
+            if ((i & 0xFFFF) == 0)
+            {
+                MaybeStore(restore, word);
+            }
+        }
+
+        if (!restore.empty() && std::filesystem::exists(restore))
+        {
+            std::filesystem::remove(restore);
+        }
+
+        return 0;
     }
 
     // Check that all characters in the restore point are in the charset

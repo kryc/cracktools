@@ -1399,4 +1399,225 @@ Uint128ToString(__uint128_t Value)
     return result;
 }
 
+mpz_class
+ToMpz(
+    const uint64_t Value
+)
+{
+    mpz_class out;
+    mpz_import(out.get_mpz_t(), 1, -1, sizeof(Value), 0, 0, &Value);
+    return out;
+}
+
+mpz_class
+ToMpz(
+    const __uint128_t Value
+)
+{
+    const uint64_t parts[2] = {
+        static_cast<uint64_t>(Value),
+        static_cast<uint64_t>(Value >> 64),
+    };
+    mpz_class out;
+    mpz_import(out.get_mpz_t(), 2, -1, sizeof(uint64_t), 0, 0, parts);
+    return out;
+}
+
+uint64_t
+MpzToUint64(
+    const mpz_class& Value
+)
+{
+    if (Value < 0)
+    {
+        return static_cast<uint64_t>(-1);
+    }
+    uint64_t out = 0;
+    size_t count = 0;
+    mpz_export(&out, &count, -1, sizeof(uint64_t), 0, 0, Value.get_mpz_t());
+    return out;
+}
+
+__uint128_t
+MpzToUint128(
+    const mpz_class& Value
+)
+{
+    if (Value < 0)
+    {
+        return static_cast<__uint128_t>(-1);
+    }
+    const mpz_class low = Value & ToMpz(static_cast<uint64_t>(~0ULL));
+    const mpz_class high = Value >> 64;
+    return (static_cast<__uint128_t>(MpzToUint64(high)) << 64) | MpzToUint64(low);
+}
+
+float
+HalfToFloat(
+    const uint16_t Bits
+)
+{
+    const uint32_t sign = static_cast<uint32_t>(Bits >> 15) & 0x1U;
+    const uint32_t exp = static_cast<uint32_t>(Bits >> 10) & 0x1FU;
+    uint32_t mant = static_cast<uint32_t>(Bits) & 0x3FFU;
+    uint32_t result = 0;
+
+    if (exp == 0)
+    {
+        if (mant == 0)
+        {
+            result = sign << 31;
+        }
+        else
+        {
+            uint32_t floatExp = 127 - 14;
+            while ((mant & 0x400U) == 0)
+            {
+                mant <<= 1;
+                --floatExp;
+            }
+            mant &= 0x3FFU;
+            result = (sign << 31) | (floatExp << 23) | (mant << 13);
+        }
+    }
+    else if (exp == 31)
+    {
+        result = (sign << 31) | (0xFFU << 23) | (mant << 13);
+    }
+    else
+    {
+        const uint32_t floatExp = exp + (127 - 15);
+        result = (sign << 31) | (floatExp << 23) | (mant << 13);
+    }
+
+    return std::bit_cast<float>(result);
+}
+
+bool
+IsValidUnicodeScalar(
+    const uint32_t Codepoint
+)
+{
+    return Codepoint <= 0x10FFFF && (Codepoint < 0xD800 || Codepoint > 0xDFFF);
+}
+
+void
+AppendUTF8(
+    std::string& Output,
+    const uint32_t Codepoint
+)
+{
+    if (Codepoint <= 0x7F)
+    {
+        Output.push_back(static_cast<char>(Codepoint));
+    }
+    else if (Codepoint <= 0x7FF)
+    {
+        Output.push_back(static_cast<char>(0xC0U | (Codepoint >> 6)));
+        Output.push_back(static_cast<char>(0x80U | (Codepoint & 0x3FU)));
+    }
+    else if (Codepoint <= 0xFFFF)
+    {
+        Output.push_back(static_cast<char>(0xE0U | (Codepoint >> 12)));
+        Output.push_back(static_cast<char>(0x80U | ((Codepoint >> 6) & 0x3FU)));
+        Output.push_back(static_cast<char>(0x80U | (Codepoint & 0x3FU)));
+    }
+    else
+    {
+        Output.push_back(static_cast<char>(0xF0U | (Codepoint >> 18)));
+        Output.push_back(static_cast<char>(0x80U | ((Codepoint >> 12) & 0x3FU)));
+        Output.push_back(static_cast<char>(0x80U | ((Codepoint >> 6) & 0x3FU)));
+        Output.push_back(static_cast<char>(0x80U | (Codepoint & 0x3FU)));
+    }
+}
+
+std::optional<std::vector<uint32_t>>
+DecodeUTF8(
+    const std::string_view Text
+)
+{
+    std::vector<uint32_t> result;
+    size_t i = 0;
+    while (i < Text.size())
+    {
+        const uint8_t b0 = static_cast<uint8_t>(Text[i]);
+        if (b0 <= 0x7F)
+        {
+            result.push_back(b0);
+            i += 1;
+        }
+        else if ((b0 & 0xE0U) == 0xC0U)
+        {
+            if (i + 2 > Text.size())
+            {
+                return std::nullopt;
+            }
+            const uint8_t b1 = static_cast<uint8_t>(Text[i + 1]);
+            if ((b1 & 0xC0U) != 0x80U)
+            {
+                return std::nullopt;
+            }
+            const uint32_t cp = (static_cast<uint32_t>(b0 & 0x1FU) << 6) |
+                                static_cast<uint32_t>(b1 & 0x3FU);
+            if (cp < 0x80)
+            {
+                return std::nullopt;
+            }
+            result.push_back(cp);
+            i += 2;
+        }
+        else if ((b0 & 0xF0U) == 0xE0U)
+        {
+            if (i + 3 > Text.size())
+            {
+                return std::nullopt;
+            }
+            const uint8_t b1 = static_cast<uint8_t>(Text[i + 1]);
+            const uint8_t b2 = static_cast<uint8_t>(Text[i + 2]);
+            if ((b1 & 0xC0U) != 0x80U || (b2 & 0xC0U) != 0x80U)
+            {
+                return std::nullopt;
+            }
+            const uint32_t cp = (static_cast<uint32_t>(b0 & 0x0FU) << 12) |
+                                (static_cast<uint32_t>(b1 & 0x3FU) << 6) |
+                                static_cast<uint32_t>(b2 & 0x3FU);
+            if (cp < 0x800 || !IsValidUnicodeScalar(cp))
+            {
+                return std::nullopt;
+            }
+            result.push_back(cp);
+            i += 3;
+        }
+        else if ((b0 & 0xF8U) == 0xF0U)
+        {
+            if (i + 4 > Text.size())
+            {
+                return std::nullopt;
+            }
+            const uint8_t b1 = static_cast<uint8_t>(Text[i + 1]);
+            const uint8_t b2 = static_cast<uint8_t>(Text[i + 2]);
+            const uint8_t b3 = static_cast<uint8_t>(Text[i + 3]);
+            if ((b1 & 0xC0U) != 0x80U || (b2 & 0xC0U) != 0x80U || (b3 & 0xC0U) != 0x80U)
+            {
+                return std::nullopt;
+            }
+            const uint32_t cp = (static_cast<uint32_t>(b0 & 0x07U) << 18) |
+                                (static_cast<uint32_t>(b1 & 0x3FU) << 12) |
+                                (static_cast<uint32_t>(b2 & 0x3FU) << 6) |
+                                static_cast<uint32_t>(b3 & 0x3FU);
+            if (cp < 0x10000 || !IsValidUnicodeScalar(cp))
+            {
+                return std::nullopt;
+            }
+            result.push_back(cp);
+            i += 4;
+        }
+        else
+        {
+            return std::nullopt;
+        }
+    }
+    return result;
+}
+
 } // namespace Util

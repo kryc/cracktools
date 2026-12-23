@@ -424,6 +424,47 @@ Byteswap128(__uint128_t Value)
 std::string
 Uint128ToString(__uint128_t Value);
 
+mpz_class
+ToMpz(
+    const uint64_t Value
+);
+
+mpz_class
+ToMpz(
+    const __uint128_t Value
+);
+
+uint64_t
+MpzToUint64(
+    const mpz_class& Value
+);
+
+__uint128_t
+MpzToUint128(
+    const mpz_class& Value
+);
+
+float
+HalfToFloat(
+    const uint16_t Bits
+);
+
+bool
+IsValidUnicodeScalar(
+    const uint32_t Codepoint
+);
+
+void
+AppendUTF8(
+    std::string& Output,
+    const uint32_t Codepoint
+);
+
+std::optional<std::vector<uint32_t>>
+DecodeUTF8(
+    const std::string_view Text
+);
+
 } // namespace Util
 
 #endif /* Util_hpp */

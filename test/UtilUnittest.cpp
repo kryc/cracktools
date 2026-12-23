@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -701,4 +702,56 @@ TEST(Util, CouldBeCryptHash)
     EXPECT_FALSE(Util::CouldBeCryptHash("NotACryptHash"));
     EXPECT_FALSE(Util::CouldBeCryptHash("$9$salt$invalidhashvalue")); // Invalid ID
     EXPECT_FALSE(Util::CouldBeCryptHash("$1$salt$short")); // Hash too short
+}
+
+TEST(Util, MpzConversions)
+{
+    const uint64_t val64 = 0xFEDCBA9876543210ULL;
+    const mpz_class mpz64 = Util::ToMpz(val64);
+    EXPECT_EQ(Util::MpzToUint64(mpz64), val64);
+    EXPECT_EQ(Util::MpzToUint128(mpz64), static_cast<__uint128_t>(val64));
+
+    const __uint128_t val128 = (static_cast<__uint128_t>(0x0123456789ABCDEFULL) << 64) | val64;
+    const mpz_class mpz128 = Util::ToMpz(val128);
+    EXPECT_EQ(Util::MpzToUint128(mpz128), val128);
+    EXPECT_EQ(Util::MpzToUint64(mpz_class(0)), 0u);
+    EXPECT_EQ(Util::MpzToUint128(mpz_class(0)), static_cast<__uint128_t>(0));
+    EXPECT_EQ(Util::MpzToUint64(mpz_class(-1)), static_cast<uint64_t>(-1));
+    EXPECT_EQ(Util::MpzToUint128(mpz_class(-1)), static_cast<__uint128_t>(-1));
+}
+
+TEST(Util, HalfToFloat)
+{
+    EXPECT_FLOAT_EQ(Util::HalfToFloat(0x0000), 0.0f);
+    EXPECT_FLOAT_EQ(Util::HalfToFloat(0x3C00), 1.0f);
+    EXPECT_FLOAT_EQ(Util::HalfToFloat(0xBC00), -1.0f);
+    EXPECT_FLOAT_EQ(Util::HalfToFloat(0x3800), 0.5f);
+    EXPECT_GT(Util::HalfToFloat(0x0001), 0.0f);
+    EXPECT_TRUE(std::isinf(Util::HalfToFloat(0x7C00)));
+    EXPECT_TRUE(std::isnan(Util::HalfToFloat(0x7E00)));
+}
+
+TEST(Util, UTF8CodepointEncodeDecode)
+{
+    EXPECT_TRUE(Util::IsValidUnicodeScalar('A'));
+    EXPECT_TRUE(Util::IsValidUnicodeScalar(0x10FFFF));
+    EXPECT_FALSE(Util::IsValidUnicodeScalar(0xD800));
+    EXPECT_FALSE(Util::IsValidUnicodeScalar(0xDFFF));
+    EXPECT_FALSE(Util::IsValidUnicodeScalar(0x110000));
+
+    const std::vector<uint32_t> codepoints = {'A', 0x00E9U, 0x20ACU, 0x1F600U};
+    std::string encoded;
+    for (const uint32_t cp : codepoints)
+    {
+        Util::AppendUTF8(encoded, cp);
+    }
+    EXPECT_EQ(encoded, "A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+
+    const auto decoded = Util::DecodeUTF8(encoded);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(*decoded, codepoints);
+
+    EXPECT_FALSE(Util::DecodeUTF8("\xC0\xAF").has_value());     // Overlong
+    EXPECT_FALSE(Util::DecodeUTF8("\xED\xA0\x80").has_value()); // Surrogate
+    EXPECT_FALSE(Util::DecodeUTF8("\xF0\x9F").has_value());     // Truncated
 }
