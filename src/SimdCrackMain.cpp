@@ -6,6 +6,7 @@
 //  Copyright © 2020 Kryc. All rights reserved.
 //
 
+#include <cmath>
 #include <map>
 #include <vector>
 #include <cstdint>
@@ -40,6 +41,8 @@ Options:
   --postfix, -a <string>        Add a postfix (or file of postfixes, one per line); may be repeated.
   --charset, -c <string>        Specify the character set to use.
   --extra, -e <string>          Add extra characters to the character set.
+  --markov <file>               Use a Markov model file for word generation.
+  --prob <value>                Set the minimum transition probability for Markov mode.
   --bitmask <value>             Set the bitmask size.
   --sha256                      Use the SHA-256 hash algorithm.
   --sha1                        Use the SHA-1 hash algorithm.
@@ -135,6 +138,22 @@ int main(
 		{
 			ARGCHECK();
 			simdcrack.SetExtra(args[++i]);
+		}
+		else if (arg == "--markov")
+		{
+			ARGCHECK();
+			simdcrack.SetMarkovModel(args[++i]);
+		}
+		else if (arg == "--prob")
+		{
+			ARGCHECK();
+			const auto parsed = Util::TryParseNumber<double>(args[++i]);
+			if (!parsed.has_value() || !std::isfinite(*parsed) || *parsed < 0.0 || *parsed > 1.0)
+			{
+				std::cerr << "Invalid minimum probability (expected value in [0, 1]): " << args[i] << std::endl;
+				return 1;
+			}
+			simdcrack.SetMinProbability(*parsed);
 		}
 		else if (arg == "--bitmask")
 		{

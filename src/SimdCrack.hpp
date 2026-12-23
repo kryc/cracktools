@@ -17,12 +17,14 @@
 #include <span>
 #include <string_view>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include <gmpxx.h>
 
 #include "AffixWordGenerator.hpp"
 #include "HashList.hpp"
+#include "MarkovWordGenerator.hpp"
 #include "Rules.hpp"
 #include "Util.hpp"
 #include "WordGenerator.hpp"
@@ -45,8 +47,10 @@ public:
     void SetPostfix(const std::string_view Postfix) { m_Postfixes.clear(); m_Postfixes.emplace_back(Postfix); }
     void AddPrefix(const std::string_view Prefix) { m_Prefixes.emplace_back(Prefix); }
     void AddPostfix(const std::string_view Postfix) { m_Postfixes.emplace_back(Postfix); }
-    void SetCharset(const std::string_view Charset) { m_Charset = ParseCharset(Charset); }
-    void SetExtra(const std::string_view Charset) { m_Charset += ParseCharset(Charset); }
+    void SetCharset(const std::string_view Charset) { m_Charset = ParseCharset(Charset); m_CharsetSpecified = true; }
+    void SetExtra(const std::string_view Charset) { m_Charset += ParseCharset(Charset); m_CharsetSpecified = true; }
+    void SetMarkovModel(const std::filesystem::path ModelPath) { m_MarkovPath = ModelPath; }
+    void SetMinProbability(const double MinProbability) { m_MinProbability = MinProbability; }
     void AddTarget(const std::string_view Target) { m_Target.push_back(Target); }
     void SetMin(const size_t Min) { m_Min = Min; }
     void SetMax(const size_t Max) { m_Max = Max; m_MaxSpecified = true; }
@@ -66,12 +70,15 @@ private:
     bool AddHashToList(std::span<const uint8_t> Hash);
     void ThreadPulse(const size_t ThreadId, const uint64_t BlockTime, const mpz_class Last);
     void ThreadCompleted(const size_t ThreadId);
+    std::string GenerateWord(const mpz_class& Index);
+    mpz_class ParseWord(std::string_view Word) const;
+    mpz_class GetWordLengthIndex(const size_t WordLength) const;
 
     dispatch::DispatcherPoolPtr m_DispatchPool;
     std::vector<std::string_view> m_Target;
     bool m_Hexlify = true;
     HashList m_HashList;
-    AffixWordGenerator<WordGenerator> m_Generator;
+    std::variant<AffixWordGenerator<WordGenerator>, AffixWordGenerator<MarkovWordGenerator>> m_Generator;
     size_t m_Found = 0;
     size_t m_Threads = 0;
     size_t m_Blocksize = 512;
@@ -90,6 +97,9 @@ private:
     std::string m_Outfile;
     std::ofstream m_OutfileStream;
     mpz_class m_Resume;
+    bool m_CharsetSpecified = false;
+    std::filesystem::path m_MarkovPath;
+    double m_MinProbability = 0.0;
     std::vector<std::string> m_Prefixes;
     std::vector<std::string> m_Postfixes;
     std::string m_Charset = ASCII;

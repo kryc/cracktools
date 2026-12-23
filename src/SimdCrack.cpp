@@ -38,6 +38,36 @@ SimdCrack::~SimdCrack(
     }
 }
 
+std::string
+SimdCrack::GenerateWord(
+    const mpz_class& Index
+)
+{
+    return std::visit([&](auto& Generator) {
+        return Generator.Generate(Index);
+    }, m_Generator);
+}
+
+mpz_class
+SimdCrack::ParseWord(
+    std::string_view Word
+) const
+{
+    return std::visit([&](const auto& Generator) {
+        return Generator.Parse(Word);
+    }, m_Generator);
+}
+
+mpz_class
+SimdCrack::GetWordLengthIndex(
+    const size_t WordLength
+) const
+{
+    return std::visit([&](const auto& Generator) {
+        return Generator.WordLengthIndex(WordLength);
+    }, m_Generator);
+}
+
 void
 SimdCrack::InitAndRun(
     void
@@ -48,31 +78,70 @@ SimdCrack::InitAndRun(
         m_Threads = std::max(1u, std::thread::hardware_concurrency());
     }
 
-    m_Generator = AffixWordGenerator<WordGenerator>(WordGenerator(m_Charset));
-    for (const auto& Prefix : m_Prefixes)
+    if (m_Min > m_Max)
     {
-        if (!m_Generator.AddPrefixOrFile(Prefix))
+        std::cerr << "Minimum length cannot exceed maximum length" << std::endl;
+        return;
+    }
+
+    if (!m_MarkovPath.empty())
+    {
+        MarkovWordGenerator Markov(m_MarkovPath.string());
+        if (m_MinProbability > 0.0)
+        {
+            Markov.SetMinProbability(m_MinProbability);
+        }
+        if (m_CharsetSpecified)
+        {
+            Markov.SetCharset(m_Charset);
+        }
+        if (!Markov.LoadModel())
         {
             return;
         }
+        m_Generator.emplace<AffixWordGenerator<MarkovWordGenerator>>(std::move(Markov));
     }
-    for (const auto& Postfix : m_Postfixes)
+    else
     {
-        if (!m_Generator.AddPostfixOrFile(Postfix))
-        {
-            return;
-        }
+        m_Generator.emplace<AffixWordGenerator<WordGenerator>>(WordGenerator(m_Charset));
     }
 
-    m_Resume = m_Generator.WordLengthIndex(m_Min);
+    const bool AffixesLoaded = std::visit([&](auto& Generator) {
+        for (const auto& Prefix : m_Prefixes)
+        {
+            if (!Generator.AddPrefixOrFile(Prefix))
+            {
+                return false;
+            }
+        }
+        for (const auto& Postfix : m_Postfixes)
+        {
+            if (!Generator.AddPostfixOrFile(Postfix))
+            {
+                return false;
+            }
+        }
+        return true;
+    }, m_Generator);
+    if (!AffixesLoaded)
+    {
+        return;
+    }
 
-    m_Limit = m_Generator.WordLengthIndex(m_Max + 1);
+    m_Resume = GetWordLengthIndex(m_Min);
+
+    m_Limit = GetWordLengthIndex(m_Max + 1);
 
     if (!m_ResumeString.empty())
-	{
-		m_Resume = m_Generator.Parse(m_ResumeString);
-		std::cout << "Resuming from '" << m_ResumeString << "' (Index " << m_Resume.get_str() << ") " << std::endl;
-	}
+    {
+        m_Resume = ParseWord(m_ResumeString);
+        if (m_Resume < 0)
+        {
+            std::cerr << "Resume word is not valid for the configured generator: " << m_ResumeString << std::endl;
+            return;
+        }
+        std::cout << "Resuming from '" << m_ResumeString << "' (Index " << m_Resume.get_str() << ") " << std::endl;
+    }
 
     if(!ProcessHashList())
     {
@@ -84,7 +153,18 @@ SimdCrack::InitAndRun(
         return;
     }
 
-    std::cerr << "Using character set: " << m_Charset << std::endl;
+    if (!m_MarkovPath.empty())
+    {
+        std::cerr << "Using Markov model: " << m_MarkovPath << std::endl;
+        if (m_CharsetSpecified)
+        {
+            std::cerr << "Using character set filter: " << m_Charset << std::endl;
+        }
+    }
+    else
+    {
+        std::cerr << "Using character set: " << m_Charset << std::endl;
+    }
 
     //
     // Open the output file handle
@@ -392,10 +472,19 @@ SimdCrack::GenerateBlocks(
         counter++
     )
     {
+        size_t validLanes = 0;
         for (size_t i = 0; i < SimdLanes(); i++)
         {
-            const std::string word = m_Generator.Generate(index);
-            words.Set(i, word);
+            if (index < m_Limit)
+            {
+                const std::string word = GenerateWord(index);
+                words.Set(i, word);
+                validLanes = i + 1;
+            }
+            else
+            {
+                words.Set(i, "");
+            }
             index += Step;
         }
 
@@ -406,7 +495,7 @@ SimdCrack::GenerateBlocks(
             &hashes[0]
         );
         
-        for (size_t i = 0; i < SimdLanes(); i++)
+        for (size_t i = 0; i < validLanes; i++)
         {
             auto hash = hashspan.subspan(i * m_HashWidth, m_HashWidth);
 
@@ -488,7 +577,7 @@ SimdCrack::GenerateRuleBlocks(
     auto StartTime = std::chrono::system_clock::now();
     size_t RuleAttempts = 0;
     const size_t MaxRuleAttempts = m_Blocksize * SimdLanes();
-    std::string Input = m_Generator.Generate(Index);
+    std::string Input = GenerateWord(Index);
 
     for (size_t Counter = 0;
          Counter < m_Blocksize && Index < m_Limit && RuleAttempts < MaxRuleAttempts;
@@ -514,7 +603,7 @@ SimdCrack::GenerateRuleBlocks(
                     Index += Step;
                     if (Index < m_Limit && RuleAttempts < MaxRuleAttempts)
                     {
-                        Input = m_Generator.Generate(Index);
+                        Input = GenerateWord(Index);
                     }
                 }
 
@@ -619,7 +708,7 @@ SimdCrack::ThreadPulse(
     if (!m_Outfile.empty() && ThreadId == 0)
     {
         std::string DiffFactor;
-        auto lower = m_Generator.WordLengthIndex(m_Min);
+        auto lower = GetWordLengthIndex(m_Min);
         mpz_class diff = Last - lower;
         diff = Util::NumFactor(diff, DiffFactor);
 
@@ -638,7 +727,7 @@ SimdCrack::ThreadPulse(
         if (m_MaxSpecified)
         {
             std::string TotalFactor;
-            const auto Upper = m_Generator.WordLengthIndex(m_Max + 1);
+            const auto Upper = GetWordLengthIndex(m_Max + 1);
             mpz_class Total = Upper - lower;
             const mpf_class Percent = (mpf_class(Last - lower) * 100) / Total;
             Total = Util::NumFactor(Total, TotalFactor);
@@ -654,6 +743,7 @@ SimdCrack::ThreadPulse(
 
         // Print the status. Without an explicit maximum the total keyspace is
         // intentionally omitted because it is both enormous and uninformative.
+        const std::string CurrentWord = (Last < m_Limit) ? GenerateWord(Last) : std::string{};
         std::string status = std::format(
             "H/s: {:.1f}{} C:{}/{} L:\"{}\" C:\"{}\" {}",
             hashesPerSec,
@@ -661,7 +751,7 @@ SimdCrack::ThreadPulse(
             m_Found,
             m_TargetsCount,
             m_LastWord,
-            m_Generator.Generate(Last),
+            CurrentWord,
             Progress
         );
 

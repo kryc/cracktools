@@ -153,6 +153,7 @@ target_link_libraries(simdrainbowcrack simdhash dispatchqueue crypto gmp gmpxx)
 # SimdCrack
 set(SIMDCRACK_SOURCES
     src/HashList.cpp
+    src/MarkovWordGenerator.cpp
     src/Rules.cpp
     src/SimdCrack.cpp
     src/SimdCrackMain.cpp
