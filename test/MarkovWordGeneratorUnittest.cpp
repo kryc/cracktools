@@ -322,7 +322,7 @@ TEST(MarkovWordGeneratorTest, SpanGenerateOverloads)
         {'b', 'a', 1.0f},
     });
 
-    MarkovWordGenerator Gen(File.Path.string(), "pre_", "_post");
+    MarkovWordGenerator Gen(File.Path.string());
     ASSERT_TRUE(Gen.LoadModel());
 
     const uint64_t Idx = Gen.WordLengthIndex64(3);
@@ -330,7 +330,7 @@ TEST(MarkovWordGeneratorTest, SpanGenerateOverloads)
     const size_t Len = Gen.Generate(std::span<char>(Buf), Idx);
     ASSERT_EQ(Len, 3u);
     const std::string Core = Buf.substr(0, Len);
-    EXPECT_EQ(Gen.Generate(Idx), "pre_" + Core + "_post");
+    EXPECT_EQ(Gen.Generate(Idx), Core);
     EXPECT_EQ(Gen.Parse64(Core), Idx);
 
     const size_t RevLen = Gen.GenerateReversed(std::span<char>(Buf), Idx);
@@ -361,20 +361,20 @@ TEST(MarkovWordGeneratorTest, Utf8MultibyteCodepoints)
     EXPECT_EQ(Gen.ParseReversed64("\xF0\x9F\x98\x80\xE2\x82\xAC\xC3\xA9"), Len3Idx);
 }
 
-TEST(MarkovWordGeneratorTest, MinMaxLengthAndAffixes)
+TEST(MarkovWordGeneratorTest, MinMaxLengthSequential)
 {
-    TempFile File("markov_test_affixes.markov");
+    TempFile File("markov_test_minmax.markov");
     WriteFp32Model(File.Path, {
         {'x', 'x', 1.0f},
     });
 
-    MarkovWordGenerator Gen(File.Path.string(), "pre_", "_post");
+    MarkovWordGenerator Gen(File.Path.string());
     Gen.SetMinLength(3);
     Gen.SetMaxLength(5);
 
-    EXPECT_EQ(Gen.GenerateWord(), "pre_xxx_post");
-    EXPECT_EQ(Gen.GenerateWord(), "pre_xxxx_post");
-    EXPECT_EQ(Gen.GenerateWord(), "pre_xxxxx_post");
+    EXPECT_EQ(Gen.GenerateWord(), "xxx");
+    EXPECT_EQ(Gen.GenerateWord(), "xxxx");
+    EXPECT_EQ(Gen.GenerateWord(), "xxxxx");
     EXPECT_EQ(Gen.GenerateWord(), "");
 }
 

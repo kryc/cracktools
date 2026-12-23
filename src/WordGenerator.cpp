@@ -227,7 +227,7 @@ WordGenerator::Generate(
     const uint64_t Value
 )
 {
-    return std::string(m_Prefix) + GenerateWord(Value, m_Charset) + std::string(m_Postfix);
+    return GenerateWord(Value, m_Charset);
 }
 
 const std::string
@@ -235,7 +235,7 @@ WordGenerator::GenerateReversed(
     const uint64_t Value
 )
 {
-    return std::string(m_Prefix) + GenerateWordReversed(Value, m_Charset) + std::string(m_Postfix);
+    return GenerateWordReversed(Value, m_Charset);
 }
 
 const std::string
@@ -243,7 +243,7 @@ WordGenerator::Generate(
     const __uint128_t Value
 )
 {
-    return std::string(m_Prefix) + GenerateWord(Value, m_Charset) + std::string(m_Postfix);
+    return GenerateWord(Value, m_Charset);
 }
 
 const std::string
@@ -251,7 +251,7 @@ WordGenerator::GenerateReversed(
     const __uint128_t Value
 )
 {
-    return std::string(m_Prefix) + GenerateWordReversed(Value, m_Charset) + std::string(m_Postfix);
+    return GenerateWordReversed(Value, m_Charset);
 }
 
 const size_t
@@ -313,7 +313,7 @@ WordGenerator::Generate(
     const mpz_class& Value
 )
 {
-    return std::string(m_Prefix) + GenerateWord(Value, m_Charset) + std::string(m_Postfix);
+    return GenerateWord(Value, m_Charset);
 }
 
 const std::string
@@ -321,7 +321,7 @@ WordGenerator::GenerateReversed(
     const mpz_class& Value
 )
 {
-    return std::string(m_Prefix) + GenerateWordReversed(Value, m_Charset) + std::string(m_Postfix);
+    return GenerateWordReversed(Value, m_Charset);
 }
 
 /* static */ const mpz_class

@@ -36,8 +36,8 @@ Options:
   --rules, -r <file>            Apply each rule in a rules file to every generated word.
   --blocksize, -b <value>       Set the block size for processing.
   --threads, -t <value>         Set the number of threads to use.
-  --prefix, -f <string>         Add a prefix to all generated passwords.
-  --postfix, -a <string>        Add a postfix to all generated passwords.
+  --prefix, -f <string>         Add a prefix (or file of prefixes, one per line); may be repeated.
+  --postfix, -a <string>        Add a postfix (or file of postfixes, one per line); may be repeated.
   --charset, -c <string>        Specify the character set to use.
   --extra, -e <string>          Add extra characters to the character set.
   --bitmask <value>             Set the bitmask size.
@@ -119,12 +119,12 @@ int main(
 		else if (arg == "--prefix" || arg == "-f")
 		{
 			ARGCHECK();
-			simdcrack.SetPrefix(args[++i]);
+			simdcrack.AddPrefix(args[++i]);
 		}
 		else if (arg == "--postfix" || arg == "-a")
 		{
 			ARGCHECK();
-			simdcrack.SetPostfix(args[++i]);
+			simdcrack.AddPostfix(args[++i]);
 		}
 		else if (arg == "--charset" || arg == "-c")
 		{

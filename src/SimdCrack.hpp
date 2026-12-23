@@ -21,6 +21,7 @@
 
 #include <gmpxx.h>
 
+#include "AffixWordGenerator.hpp"
 #include "HashList.hpp"
 #include "Rules.hpp"
 #include "Util.hpp"
@@ -40,8 +41,10 @@ public:
     void SetOutFile(const std::filesystem::path Outfile) { m_Outfile = Outfile; }
     void SetResume(const std::string_view Resume) { m_ResumeString = Resume; }
     void SetRulesFile(const std::filesystem::path RulesFile) { m_RulesFile = RulesFile; }
-    void SetPrefix(const std::string_view Prefix) { m_Prefix = Prefix; }
-    void SetPostfix(const std::string_view Postfix) { m_Postfix = Postfix; }
+    void SetPrefix(const std::string_view Prefix) { m_Prefixes.clear(); m_Prefixes.emplace_back(Prefix); }
+    void SetPostfix(const std::string_view Postfix) { m_Postfixes.clear(); m_Postfixes.emplace_back(Postfix); }
+    void AddPrefix(const std::string_view Prefix) { m_Prefixes.emplace_back(Prefix); }
+    void AddPostfix(const std::string_view Postfix) { m_Postfixes.emplace_back(Postfix); }
     void SetCharset(const std::string_view Charset) { m_Charset = ParseCharset(Charset); }
     void SetExtra(const std::string_view Charset) { m_Charset += ParseCharset(Charset); }
     void AddTarget(const std::string_view Target) { m_Target.push_back(Target); }
@@ -68,7 +71,7 @@ private:
     std::vector<std::string_view> m_Target;
     bool m_Hexlify = true;
     HashList m_HashList;
-    WordGenerator m_Generator;
+    AffixWordGenerator<WordGenerator> m_Generator;
     size_t m_Found = 0;
     size_t m_Threads = 0;
     size_t m_Blocksize = 512;
@@ -87,8 +90,8 @@ private:
     std::string m_Outfile;
     std::ofstream m_OutfileStream;
     mpz_class m_Resume;
-    std::string_view m_Prefix;
-    std::string_view m_Postfix;
+    std::vector<std::string> m_Prefixes;
+    std::vector<std::string> m_Postfixes;
     std::string m_Charset = ASCII;
     std::string_view m_ResumeString;
     std::filesystem::path m_RulesFile;

@@ -27,8 +27,6 @@ public:
     MarkovWordGenerator(void) = default;
     MarkovWordGenerator(std::string_view ModelPath)
         : m_ModelPath(ModelPath) {};
-    MarkovWordGenerator(std::string_view ModelPath, std::string_view Prefix, std::string_view Postfix)
-        : m_ModelPath(ModelPath), m_Prefix(Prefix), m_Postfix(Postfix) {};
 
     void SetModelPath(std::string_view ModelPath)
     {
@@ -80,8 +78,6 @@ public:
         ClearDp();
         Reset();
     };
-    void SetPrefix(std::string_view Prefix) { m_Prefix = Prefix; };
-    void SetPostfix(std::string_view Postfix) { m_Postfix = Postfix; };
     const std::string_view GetModelPath(void) const { return m_ModelPath; };
 
     bool LoadModel(void);
@@ -153,8 +149,6 @@ private:
     uint8_t m_MaxLevel = kDefaultMaxLevel;
     double m_MinProbability = 0.0;
     std::string m_Charset;
-    std::string m_Prefix;
-    std::string m_Postfix;
     bool m_Loaded = false;
 
     std::vector<StartChar> m_StartChars;

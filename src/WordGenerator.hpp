@@ -52,8 +52,6 @@ class WordGenerator
 public:
     WordGenerator(void) : m_Charset(ALPHANUMERIC) {};
     WordGenerator(std::string_view Charset) : m_Charset(Charset) {};
-    WordGenerator(std::string_view Charset, std::string_view Prefix, std::string_view Postfix)
-        : m_Charset(Charset), m_Prefix(Prefix), m_Postfix(Postfix) {};
     static std::string GenerateWord(const uint64_t Value, std::string_view Charset);
     static std::string GenerateWordReversed(const uint64_t Value, std::string_view Charset);
     static std::string GenerateWord(const __uint128_t Value, std::string_view Charset);
@@ -99,20 +97,18 @@ public:
     const uint64_t Parse64(std::string_view Word) const { return Parse64(Word, m_Charset); };
     const uint64_t ParseReversed64(std::string_view Word) const { return ParseReversed64(Word, m_Charset); };
     const uint64_t Parse64Lookup(std::string_view Word) const { return Parse64(Word, m_LookupTable); };
-    void SetPrefix(std::string_view Prefix) { m_Prefix = Prefix; };
-    void SetPostfix(std::string_view Postfix) { m_Postfix = Postfix; };
-    const std::string_view GetCharset(void) { return m_Charset; };
+    const std::string_view GetCharset(void) const { return m_Charset; };
     static void WordLengthIndex(const size_t WordLength, std::string_view Charset, uint64_t& Index);
     static void WordLengthIndex(const size_t WordLength, std::string_view Charset, __uint128_t& Index);
     static void WordLengthIndex(const size_t WordLength, std::string_view Charset, mpz_class& Index);
     static const mpz_class WordLengthIndex(const size_t WordLength, std::string_view Charset);
     static const uint64_t WordLengthIndex64(const size_t WordLength, std::string_view Charset);
     static const __uint128_t WordLengthIndex128(const size_t WordLength, std::string_view Charset);
-    const mpz_class WordLengthIndex(const size_t WordLength) { return WordGenerator::WordLengthIndex(WordLength, m_Charset); };
+    const mpz_class WordLengthIndex(const size_t WordLength) const { return WordGenerator::WordLengthIndex(WordLength, m_Charset); };
+    const uint64_t WordLengthIndex64(const size_t WordLength) const { return WordGenerator::WordLengthIndex64(WordLength, m_Charset); };
+    const __uint128_t WordLengthIndex128(const size_t WordLength) const { return WordGenerator::WordLengthIndex128(WordLength, m_Charset); };
 private:
     std::string_view m_Charset;
-    std::string_view m_Prefix;
-    std::string_view m_Postfix;
     std::vector<uint8_t> m_LookupTable;
 };
 

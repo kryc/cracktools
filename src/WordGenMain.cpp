@@ -11,8 +11,11 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <string_view>
+#include <vector>
 
+#include "AffixWordGenerator.hpp"
 #include "MarkovWordGenerator.hpp"
 #include "UnsafeBuffer.hpp"
 #include "Util.hpp"
@@ -34,8 +37,8 @@ Options:
   --charset <string>  Set the character set to use.
   --markov <path>     Use a Markov model file for word generation.
   --prob <value>      Set the minimum transition probability for Markov mode.
-  --prefix <string>   Set the prefix for generated words.
-  --postfix <string>  Set the postfix for generated words.
+  --prefix <string>   Add a prefix (or file of prefixes, one per line); may be repeated.
+  --postfix <string>  Add a postfix (or file of postfixes, one per line); may be repeated.
   --restore <string>  Restore from the given word.
   --help              Display this help message.
 )";
@@ -83,8 +86,8 @@ int main(
     bool charsetSpecified = false;
     std::string_view markovPath;
     double minProb = 0.0;
-    std::string_view prefix;
-    std::string_view postfix;
+    std::vector<std::string> prefixes;
+    std::vector<std::string> postfixes;
     std::string_view additional;
 
     for (int i = 1; i < argc; i++)
@@ -140,12 +143,18 @@ int main(
         else if (arg == "--prefix" || arg == "-p")
         {
             ARGCHECK();
-            prefix = args[++i];
+            if (!AffixWordGenerator<WordGenerator>::AppendAffixOrFile(args[++i], prefixes))
+            {
+                return 1;
+            }
         }
         else if (arg == "--postfix" || arg == "-P")
         {
             ARGCHECK();
-            postfix = args[++i];
+            if (!AffixWordGenerator<WordGenerator>::AppendAffixOrFile(args[++i], postfixes))
+            {
+                return 1;
+            }
         }
         else if (arg == "--help" || arg == "-h")
         {
@@ -184,10 +193,10 @@ int main(
             return 1;
         }
 
-        MarkovWordGenerator generator(markovPath, prefix, postfix);
+        MarkovWordGenerator markov(markovPath);
         if (minProb > 0.0)
         {
-            generator.SetMinProbability(minProb);
+            markov.SetMinProbability(minProb);
         }
         if (charsetSpecified || !additional.empty())
         {
@@ -196,12 +205,14 @@ int main(
             {
                 usedCharset += std::string(additional);
             }
-            generator.SetCharset(usedCharset);
+            markov.SetCharset(usedCharset);
         }
-        if (!generator.LoadModel())
+        if (!markov.LoadModel())
         {
             return 1;
         }
+
+        AffixWordGenerator<MarkovWordGenerator> generator(std::move(markov), std::move(prefixes), std::move(postfixes));
 
         const mpz_class lowerbound = generator.WordLengthIndex(min);
         const bool hasUpperbound = (max != std::numeric_limits<size_t>::max());
@@ -210,17 +221,7 @@ int main(
 
         if (!restorePoint.empty())
         {
-            std::string_view core(restorePoint);
-            if (!prefix.empty() && core.starts_with(prefix))
-            {
-                core.remove_prefix(prefix.size());
-            }
-            if (!postfix.empty() && core.ends_with(postfix))
-            {
-                core.remove_suffix(postfix.size());
-            }
-
-            startpoint = generator.Parse(core);
+            startpoint = generator.Parse(restorePoint);
             if (startpoint < 0)
             {
                 std::cerr << "Restore point is not in Markov model: " << restorePoint << std::endl;
@@ -256,32 +257,21 @@ int main(
         return 0;
     }
 
-    // Check that all characters in the restore point are in the charset
-    for (const char c : restorePoint)
-    {
-        if (charset.find(c) == std::string_view::npos)
-        {
-            std::cerr << "Restore point contains character not in charset: " << c << std::endl;
-            return 1;
-        }
-    }
-
-    // Create a WordGenerator instance
-    
+    // Create a WordGenerator instance wrapped in AffixWordGenerator
     std::string usedCharset = std::string(charset);
     if (!additional.empty())
     {
         // Append additional characters to the charset
         usedCharset += std::string(additional);
     }
-    WordGenerator generator(usedCharset, prefix, postfix);
+    AffixWordGenerator<WordGenerator> generator(WordGenerator(usedCharset), std::move(prefixes), std::move(postfixes));
 
     // Work out the max length for a uint64 in the given charset
     if (max == std::numeric_limits<size_t>::max())
     {
         for (size_t i = 1; i < 64; i++)
         {
-            const auto wordIndex = WordGenerator::WordLengthIndex64(i, charset);
+            const auto wordIndex = WordGenerator::WordLengthIndex64(i, usedCharset);
             if (wordIndex > std::numeric_limits<uint64_t>::max())
             {
                 max = i - 1;
@@ -290,16 +280,26 @@ int main(
         }
     }
 
-    if (max <= 9)
+    const mpz_class lowerboundMpz = generator.WordLengthIndex(min);
+    const mpz_class upperboundMpz = generator.WordLengthIndex(max + 1);
+    const bool fitsInUint64 = (upperboundMpz <= Util::ToMpz(std::numeric_limits<uint64_t>::max()));
+
+    if (max <= 9 && fitsInUint64)
     {
-        const size_t lowerbound = WordGenerator::WordLengthIndex64(min, charset);
-        const size_t upperbound = WordGenerator::WordLengthIndex64(max + 1, charset);
-        size_t startpoint = lowerbound;
+        const uint64_t lowerbound = Util::MpzToUint64(lowerboundMpz);
+        const uint64_t upperbound = Util::MpzToUint64(upperboundMpz);
+        uint64_t startpoint = lowerbound;
 
         // If we have a restore point, use that now
         if (!restorePoint.empty())
         {
-            startpoint = WordGenerator::Parse64(restorePoint, charset);
+            const mpz_class parsed = generator.Parse(restorePoint);
+            if (parsed < 0)
+            {
+                std::cerr << "Restore point is invalid: " << restorePoint << std::endl;
+                return 1;
+            }
+            startpoint = Util::MpzToUint64(parsed);
         }
 
         if (startpoint > upperbound)
@@ -308,7 +308,7 @@ int main(
             return 1;
         }
 
-        for (size_t i = startpoint; i < upperbound; i++)
+        for (uint64_t i = startpoint; i < upperbound; i++)
         {
             std::string word = generator.Generate(i);
             std::cout << word << std::endl;
@@ -320,14 +320,19 @@ int main(
     }
     else
     {
-        const mpz_class lowerbound = WordGenerator::WordLengthIndex(min, charset);
-        const mpz_class upperbound = WordGenerator::WordLengthIndex(max + 1, charset);
+        const mpz_class& lowerbound = lowerboundMpz;
+        const mpz_class& upperbound = upperboundMpz;
         mpz_class startpoint = lowerbound;
 
         // If we have a restore point, use that now
         if (!restorePoint.empty())
         {
-            startpoint = WordGenerator::Parse(restorePoint, charset);
+            startpoint = generator.Parse(restorePoint);
+            if (startpoint < 0)
+            {
+                std::cerr << "Restore point is invalid: " << restorePoint << std::endl;
+                return 1;
+            }
         }
 
         if (startpoint > upperbound)

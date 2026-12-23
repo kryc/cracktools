@@ -64,11 +64,13 @@ target_include_directories(mmaplinereader_unittest PUBLIC ../src/)
 target_link_libraries(mmaplinereader_unittest gtest_main)
 add_test(NAME mmaplinereader_unittest COMMAND mmaplinereader_unittest)
 
-# MarkovWordGenerator unittest
+# MarkovWordGenerator and AffixWordGenerator unittest
 add_executable(markovwordgenerator_unittest EXCLUDE_FROM_ALL
+    AffixWordGeneratorUnittest.cpp
     MarkovWordGeneratorUnittest.cpp
     ../src/MarkovWordGenerator.cpp
-    ../src/Util.cpp)
+    ../src/Util.cpp
+    ../src/WordGenerator.cpp)
 target_include_directories(markovwordgenerator_unittest PUBLIC ../src/)
 target_link_libraries(markovwordgenerator_unittest gtest_main gmp gmpxx)
 add_test(NAME markovwordgenerator_unittest COMMAND markovwordgenerator_unittest)

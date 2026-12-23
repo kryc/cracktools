@@ -704,7 +704,8 @@ MarkovWordGenerator::FormatWord(
     bool Reverse
 ) const
 {
-    std::string Word = m_Prefix;
+    std::string Word;
+    Word.reserve(Codepoints.size());
     if (Reverse)
     {
         for (auto It = Codepoints.rbegin(); It != Codepoints.rend(); ++It)
@@ -719,7 +720,6 @@ MarkovWordGenerator::FormatWord(
             Util::AppendUTF8(Word, Cp);
         }
     }
-    Word += m_Postfix;
     return Word;
 }
 

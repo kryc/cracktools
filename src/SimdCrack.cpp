@@ -48,7 +48,21 @@ SimdCrack::InitAndRun(
         m_Threads = std::max(1u, std::thread::hardware_concurrency());
     }
 
-    m_Generator = WordGenerator(m_Charset, m_Prefix, m_Postfix);
+    m_Generator = AffixWordGenerator<WordGenerator>(WordGenerator(m_Charset));
+    for (const auto& Prefix : m_Prefixes)
+    {
+        if (!m_Generator.AddPrefixOrFile(Prefix))
+        {
+            return;
+        }
+    }
+    for (const auto& Postfix : m_Postfixes)
+    {
+        if (!m_Generator.AddPostfixOrFile(Postfix))
+        {
+            return;
+        }
+    }
 
     m_Resume = m_Generator.WordLengthIndex(m_Min);
 
