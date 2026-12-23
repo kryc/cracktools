@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -226,6 +227,7 @@ public:
         while (!m_Pending.empty()) if (!WriteNext()) return false;
         m_Pool.Drain();
         if (!m_Pool.Wait()) { m_Error = "Unable to join filter workers."; return false; }
+        if (m_Settings.MinCount > 0 && !EmitCountFiltered()) return false;
         if (!Flush()) return false;
         m_Output.flush();
         if (!m_Output.good()) { m_Error = "Unable to flush filter output."; return false; }
@@ -234,6 +236,13 @@ public:
     }
 
 private:
+    struct UniqueEntry
+    {
+        std::string Key;
+        std::optional<std::string> DecodedOutput;
+        size_t Count = 0;
+    };
+
     bool Flush()
     {
         m_Output.write(m_Buffer.data(), static_cast<std::streamsize>(m_Buffer.size()));
@@ -243,24 +252,78 @@ private:
         return false;
     }
 
+    bool EmitLine(std::string_view Key, std::string_view OutputLine)
+    {
+        // Preserve adjacent-retained-duplicate behavior, including the legacy
+        // initially empty comparison key. This is not global deduplication.
+        if (m_Settings.Unique)
+        {
+            if (Key == m_LastLine) { ++m_Stats.Unique; return true; }
+            m_LastLine = Key;
+        }
+        m_Buffer += OutputLine;
+        m_Buffer.push_back('\n');
+        ++m_Stats.Written;
+        if (m_Buffer.size() >= 65536 && !Flush()) return false;
+        return true;
+    }
+
+    bool EmitCountFiltered()
+    {
+        for (const size_t Id : m_RetainedIds)
+        {
+            const auto& Entry = m_UniqueEntries[Id];
+            if (Entry.Count <= m_Settings.MinCount)
+            {
+                ++m_Stats.BelowCount;
+                continue;
+            }
+            const std::string_view OutputLine = Entry.DecodedOutput
+                ? std::string_view(*Entry.DecodedOutput)
+                : std::string_view(Entry.Key);
+            if (!EmitLine(Entry.Key, OutputLine)) return false;
+        }
+        return true;
+    }
+
     bool WriteNext()
     {
         auto Work = m_Pending.front();
         Work->Ready.get();
         AddStatistics(m_Stats, Work->Stats);
-        for (const auto& Word : Work->Candidates)
+        if (m_Settings.MinCount > 0)
         {
-            // Preserve adjacent-retained-duplicate behavior, including the legacy
-            // initially empty comparison key. This is not global deduplication.
-            if (m_Settings.Unique)
+            for (const auto& Word : Work->Candidates)
             {
-                if (Word.Key == m_LastLine) { ++m_Stats.Unique; continue; }
-                m_LastLine = Word.Key;
+                const auto It = m_KeyToId.find(Word.Key);
+                size_t Id = 0;
+                if (It == m_KeyToId.end())
+                {
+                    Id = m_UniqueEntries.size();
+                    UniqueEntry Entry;
+                    Entry.Key = std::string(Word.Key);
+                    if (Word.DecodedOutput)
+                    {
+                        Entry.DecodedOutput = std::string(*Word.DecodedOutput);
+                    }
+                    Entry.Count = 1;
+                    m_UniqueEntries.push_back(std::move(Entry));
+                    m_KeyToId.emplace(std::string_view(m_UniqueEntries.back().Key), Id);
+                }
+                else
+                {
+                    Id = It->second;
+                    ++m_UniqueEntries[Id].Count;
+                }
+                m_RetainedIds.push_back(Id);
             }
-            m_Buffer += Word.DecodedOutput.value_or(Word.Key);
-            m_Buffer.push_back('\n');
-            ++m_Stats.Written;
-            if (m_Buffer.size() >= 65536 && !Flush()) return false;
+        }
+        else
+        {
+            for (const auto& Word : Work->Candidates)
+            {
+                if (!EmitLine(Word.Key, Word.DecodedOutput.value_or(Word.Key))) return false;
+            }
         }
         m_ProcessedBytes += Work->Bytes;
         m_Pending.pop_front();
@@ -278,6 +341,9 @@ private:
     size_t m_Window;
     std::string m_Buffer;
     std::string m_LastLine;
+    std::deque<UniqueEntry> m_UniqueEntries;
+    std::unordered_map<std::string_view, size_t> m_KeyToId;
+    std::vector<size_t> m_RetainedIds;
     std::deque<std::shared_ptr<Batch>> m_Pending;
     // Destroyed first: stop/join workers before their captures or Settings disappear.
     dispatch::DispatchPool m_Pool;

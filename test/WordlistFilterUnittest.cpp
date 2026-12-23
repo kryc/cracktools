@@ -31,6 +31,7 @@ void ExpectStatistics(const Statistics& Actual, const Statistics& Expected)
     EXPECT_EQ(Actual.Unselected, Expected.Unselected);
     EXPECT_EQ(Actual.Lowered, Expected.Lowered);
     EXPECT_EQ(Actual.Unique, Expected.Unique);
+    EXPECT_EQ(Actual.BelowCount, Expected.BelowCount);
     EXPECT_EQ(Actual.Written, Expected.Written);
 }
 
@@ -87,6 +88,7 @@ TEST(WordlistFilter, DefaultsAndAutomaticWorkers)
     const Options Settings;
     EXPECT_EQ(Settings.Min, 0u);
     EXPECT_EQ(Settings.Max, std::numeric_limits<size_t>::max());
+    EXPECT_EQ(Settings.MinCount, 0u);
     EXPECT_EQ(Settings.Threads, 0u);
     EXPECT_FALSE(Settings.PrintableOnly);
     EXPECT_FALSE(Settings.ASCIIOnly);
@@ -604,5 +606,54 @@ TEST(WordlistFilter, InvalidLengthRangeFailsBeforeReadingWritingOrReporting)
         EXPECT_EQ(Source.peek(), 'k');
         EXPECT_EQ(Calls, 0u);
         ExpectStatistics(Stats, {});
+    }
+}
+
+TEST(WordlistFilter, CountFilterRetainsRowsAppearingMoreThanThreshold)
+{
+    // "a" appears 3 times (including hex-normalized "$HEX[61]"), "b" appears 2 times, "c" appears 1 time.
+    const std::string Input = "a\nb\n$HEX[61]\nc\nb\na\n";
+    {
+        Options Settings;
+        Settings.MinCount = 1; // Strictly more than 1 -> 2+ occurrences.
+        Statistics Expected;
+        Expected.Count = 6;
+        Expected.BelowCount = 1;
+        Expected.Written = 5;
+        ExpectBothInputs(Input, Settings, "a\nb\na\nb\na\n", Expected);
+    }
+    {
+        Options Settings;
+        Settings.MinCount = 2; // Strictly more than 2 -> 3+ occurrences.
+        Statistics Expected;
+        Expected.Count = 6;
+        Expected.BelowCount = 3;
+        Expected.Written = 3;
+        ExpectBothInputs(Input, Settings, "a\na\na\n", Expected);
+    }
+    {
+        // Combined with --unique on sorted/adjacent duplicates: counts all occurrences first,
+        // then removes adjacent duplicates among retained rows.
+        Options Settings;
+        Settings.MinCount = 1;
+        Settings.Unique = true;
+        Statistics Expected;
+        Expected.Count = 6;
+        Expected.BelowCount = 1;
+        Expected.Unique = 3;
+        Expected.Written = 2;
+        ExpectBothInputs("a\na\na\nb\nc\nc\n", Settings, "a\nc\n", Expected);
+    }
+    {
+        // Combined with --no-hexlify and embedded NUL bytes.
+        const std::string HexInput = "$HEX[413a]\n$HEX[413a]\n$HEX[413A]\n";
+        Options Settings;
+        Settings.MinCount = 1;
+        Settings.NoHexlify = true;
+        Statistics Expected;
+        Expected.Count = 3;
+        Expected.BelowCount = 1;
+        Expected.Written = 2;
+        ExpectBothInputs(HexInput, Settings, "A:\nA:\n", Expected);
     }
 }

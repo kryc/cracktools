@@ -191,11 +191,13 @@ WordlistFilter(
     const auto UnselectedField = Status.Register("Unselected", "Unselected", "NS", Format::Integer);
     const auto LoweredField = Status.Register("Lowered", "Hex normalized", "L", Format::Integer);
     const auto UniqueField = Status.Register("Unique", "Duplicates", "U", Format::Integer);
+    const auto BelowCountField = Status.Register("BelowCount", "Below count", "C", Format::Integer);
     const auto WrittenField = Status.Register("Written", "Written", "W", Format::Integer);
     Status.SetVisible(TotalBytesField, MappedInput);
     Status.SetVisible(ProgressField, MappedInput);
     Status.SetVisible(WhitespaceField, settings.StripWhitespace);
     Status.SetVisible(UnselectedField, settings.HasPositiveFilters());
+    Status.SetVisible(BelowCountField, settings.MinCount > 0);
     Status.SetPrefix("Filtering:");
     WordListFilter::Progress progress;
     if (!OutputFile.empty())
@@ -223,6 +225,7 @@ WordlistFilter(
             Status.Set(UnselectedField, Stats.Unselected);
             Status.Set(LoweredField, Stats.Lowered);
             Status.Set(UniqueField, Stats.Unique);
+            Status.Set(BelowCountField, Stats.BelowCount);
             Status.Set(WrittenField, Stats.Written);
             Status.Update();
         };
@@ -287,6 +290,17 @@ int main(
             settings.Min = length;
             settings.Max = length;
         }
+        else if (arg == "--count" || arg == "-c")
+        {
+            ARGCHECK();
+            const auto value = Util::TryParseNumber<size_t>(args[++i]);
+            if (!value || *value == 0)
+            {
+                std::cerr << "Count must be a positive integer." << std::endl;
+                return 1;
+            }
+            settings.MinCount = *value;
+        }
         else if (arg == "--threads" || arg == "-t")
         {
             ARGCHECK();
@@ -350,6 +364,7 @@ int main(
             std::cout << "  --min, -m <#>        Specify the minimum number of bytes" << std::endl;
             std::cout << "  --max, -M <#>        Specify the maximum number of bytes" << std::endl;
             std::cout << "  --length, -l <#>     Specify the exact number of bytes" << std::endl;
+            std::cout << "  --count, -c <#>      Only output lines that appear more than <#> times" << std::endl;
             std::cout << "  --threads, -t <#>    Positive worker count (default: hardware concurrency; maximum: 64)" << std::endl;
             std::cout << "  --printable, -p      Only include lines with printable UTF-8 characters" << std::endl;
             std::cout << "  --ascii, -a          Only include lines with printable ASCII characters" << std::endl;

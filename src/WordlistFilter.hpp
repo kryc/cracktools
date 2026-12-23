@@ -15,6 +15,7 @@ struct Options
 {
     size_t Min = 0;
     size_t Max = std::numeric_limits<size_t>::max();
+    size_t MinCount = 0; // When > 0, only output rows appearing more than MinCount times.
     size_t Threads = 0; // Hardware concurrency, with a fallback of one.
     bool PrintableOnly = false;
     bool ASCIIOnly = false;
@@ -47,6 +48,7 @@ struct Statistics
     size_t Unselected = 0;
     size_t Lowered = 0;
     size_t Unique = 0;
+    size_t BelowCount = 0;
     size_t Written = 0;
 };
 
